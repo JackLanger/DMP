@@ -1,0 +1,117 @@
+classDiagram
+direction LR
+
+namespace SecretService {
+    class API {
+        -Store store
+        -IdentityProvider identityProvider
+        -Authorizer authorizer
+        -rateLimiter limiter
+        +routes() http.Handler
+        +authenticate(Request) Identity
+        +validateIdentity(Context, username, token) Identity
+        +authorizeGroup(Action) Handler
+    }
+
+    class IdentityProvider {
+        <<interface>>
+        +Authenticate(Credentials) Identity
+        +Validate(token) Identity
+    }
+
+    class SessionManager {
+        <<interface>>
+        +Refresh(username, token) Tokens
+        +Logout(username, token) error
+    }
+
+    class Authorizer {
+        <<interface>>
+        +Authorize(Identity, Resource, Action) error
+    }
+
+    class LocalProvider {
+        -Store store
+        +Authenticate(Credentials) Identity
+        +Validate(token) Identity
+        +Refresh(username, token) Tokens
+        +Logout(username, token) error
+    }
+
+    class AllowAuthenticated {
+        +Authorize(Identity, Resource, Action) error
+    }
+
+    class Identity {
+        +string UserID
+        +string Username
+        +string[] GroupIDs
+        +Tokens Tokens
+    }
+
+    class Credentials {
+        +string Username
+        +string Password
+    }
+
+    class Tokens {
+        +string AccessToken
+        +string RefreshToken
+        +Time AccessExpiresAt
+        +Time RefreshExpiresAt
+    }
+
+    class Resource {
+        +string Type
+        +string ID
+        +string Subject
+    }
+
+    class Store {
+        -sql.DB db
+        +Open(Context, dataSource) Store
+        +CreateUser(username, password) string
+        +Login(username, password) Tokens
+        +ValidateToken(token) Principal
+        +Refresh(username, token) Tokens
+        +Logout(username, token) error
+        +CreateGroup(...)
+        +AddGroupMember(...)
+        +ListGroups(...)
+        +Cleanup(Context) error
+        +Close() error
+    }
+
+    class Principal {
+        +string UserID
+        +string Username
+        +string[] GroupIDs
+    }
+
+    class Group {
+        +string ID
+        +string Name
+        +string AdminID
+    }
+
+    class GroupMember {
+        +string UserID
+        +string Username
+    }
+    
+}
+
+API --> Store
+API --> IdentityProvider
+API --> Authorizer
+API ..> Credentials
+API ..> Identity
+API ..> Resource
+IdentityProvider <|.. LocalProvider
+SessionManager <|.. LocalProvider
+Authorizer <|.. AllowAuthenticated
+LocalProvider --> Store
+Identity --> Tokens
+Store ..> Principal
+Store ..> Group
+Store ..> GroupMember

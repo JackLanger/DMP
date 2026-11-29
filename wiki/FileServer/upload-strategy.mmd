@@ -1,0 +1,13 @@
+
+flowchart TD
+    A["POST /files"] --> B["ArchiveFacade.upload()"]
+    B --> C{"size <= bufferSize"}
+    C -->|Yes| D["Archive.store()"]
+    D --> E["Completed UploadResult"]
+    C -->|No| F["ResumableTransferService.create()"]
+    F --> G["UploadResult with transferId"]
+    G --> H["PATCH upload chunks"]
+    H --> I{"Complete?"}
+    I -->|No| H
+    I -->|Yes| J["Finalize and persist"]
+    J --> K["StoredFile"]

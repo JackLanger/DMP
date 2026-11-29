@@ -1,0 +1,265 @@
+classDiagram
+direction TB
+
+namespace SecretService {
+    class API {
+        -Store store
+        -IdentityProvider identityProvider
+        -Authorizer authorizer
+        -rateLimiter limiter
+        +routes() http.Handler
+        +authenticate(Request) Identity
+        +validateIdentity(Context, username, token) Identity
+        +authorizeGroup(Action) Handler
+    }
+
+    class IdentityProvider {
+        <<interface>>
+        +Authenticate(Credentials) Identity
+        +Validate(token) Identity
+    }
+
+    class SessionManager {
+        <<interface>>
+        +Refresh(username, token) Tokens
+        +Logout(username, token) error
+    }
+
+    class Authorizer {
+        <<interface>>
+        +Authorize(Identity, Resource, Action) error
+    }
+
+    class LocalProvider {
+        -Store store
+        +Authenticate(Credentials) Identity
+        +Validate(token) Identity
+        +Refresh(username, token) Tokens
+        +Logout(username, token) error
+    }
+
+    class AllowAuthenticated {
+        +Authorize(Identity, Resource, Action) error
+    }
+
+    class Identity {
+        +string UserID
+        +string Username
+        +string[] GroupIDs
+        +Tokens Tokens
+    }
+
+    class Credentials {
+        +string Username
+        +string Password
+    }
+
+    class Tokens {
+        +string AccessToken
+        +string RefreshToken
+        +Time AccessExpiresAt
+        +Time RefreshExpiresAt
+    }
+
+    class Resource {
+        +string Type
+        +string ID
+        +string Subject
+    }
+
+    class Store {
+        -sql.DB db
+        +Open(Context, dataSource) Store
+        +CreateUser(username, password) string
+        +Login(username, password) Tokens
+        +ValidateToken(token) Principal
+        +Refresh(username, token) Tokens
+        +Logout(username, token) error
+        +CreateGroup(...)
+        +AddGroupMember(...)
+        +ListGroups(...)
+        +Cleanup(Context) error
+        +Close() error
+    }
+
+    class Principal {
+        +string UserID
+        +string Username
+        +string[] GroupIDs
+    }
+
+    class Group {
+        +string ID
+        +string Name
+        +string AdminID
+    }
+
+    class GroupMember {
+        +string UserID
+        +string Username
+    }
+
+    
+}
+API --> Store
+    API --> IdentityProvider
+    API --> Authorizer
+    IdentityProvider <|.. LocalProvider
+    SessionManager <|.. LocalProvider
+    Authorizer <|.. AllowAuthenticated
+    LocalProvider --> Store
+    API ..> Credentials
+    API ..> Identity
+    API ..> Resource
+    Identity --> Tokens
+    Store ..> Principal
+    Store ..> Group
+    Store ..> GroupMember
+
+
+namespace FileServer {
+
+
+class FileController {
+    -ArchiveFacade archiveFacade
+    -ReactiveMetadataService metadataService
+    +upload(UploadRequest) UploadResult
+    +getUploadStatus(UUID) UploadStatus
+    +appendChunk(UUID, ChunkRequest) UploadStatus
+    +completeUpload(UUID) StoredFile
+    +download(StorageReference) ArchivedFile
+    +delete(StorageReference) void
+}
+
+class ArchiveFacade {
+    <<interface>>
+    +upload(UploadRequest) UploadResult
+    +getStatus(UUID) UploadStatus
+    +appendChunk(UUID, ChunkRequest) UploadStatus
+    +complete(UUID) StoredFile
+    +download(StorageReference) ArchivedFile
+    +delete(StorageReference) void
+}
+
+class DefaultArchiveFacade {
+    -long bufferSize
+    -Archive archive
+    -ResumableTransferService transfers
+    +upload(UploadRequest) UploadResult
+    +getStatus(UUID) UploadStatus
+    +appendChunk(UUID, ChunkRequest) UploadStatus
+    +complete(UUID) StoredFile
+    +download(StorageReference) ArchivedFile
+    +delete(StorageReference) void
+    -selectStrategy(UploadRequest) UploadStrategy
+}
+
+class UploadStrategy {
+    <<enumeration>>
+    BUFFERED
+    RESUMABLE
+}
+
+class Archive {
+    <<interface>>
+    +store(file) StoredFile
+    +retrieve(reference) ArchivedFile
+    +delete(reference) void
+}
+
+class ArchiveService {
+    -ArchiveContext context
+    -Scheduler scheduler
+    +store(file) StoredFile
+    +retrieve(reference) ArchivedFile
+    +delete(reference) void
+}
+
+class ResumableTransferService {
+    -Path transferRoot
+    -Duration expiry
+    +create(UploadRequest) UploadSession
+    +status(UUID) UploadStatus
+    +append(UUID, ChunkRequest) UploadStatus
+    +complete(UUID) StoredFile
+    +delete(UUID) void
+}
+
+class UploadRequest {
+    +String filename
+    +long size
+    +String checksum
+    +String description
+}
+
+class UploadResult {
+    +boolean completed
+    +UUID transferId
+    +long offset
+    +StoredFile storedFile
+}
+
+class UploadSession {
+    +UUID id
+    +long offset
+    +Instant expiresAt
+}
+
+class UploadStatus {
+    +UUID id
+    +long offset
+    +long length
+    +boolean completed
+}
+
+class ChunkRequest {
+    +long start
+    +long end
+    +long total
+    +byte[] content
+}
+
+class StoredFile {
+    +StorageReference reference
+    +long size
+    +String checksum
+}
+
+class StorageReference {
+    +String id
+}
+
+class ReactiveMetadataService
+class SqliteMetadataRepository
+class MetadataMapper
+class Metadata
+class MetadataDto
+class MetadataVO
+class Tag
+
+}
+
+FileController --> ArchiveFacade
+ArchiveFacade <|.. DefaultArchiveFacade
+
+DefaultArchiveFacade --> Archive
+DefaultArchiveFacade --> ResumableTransferService
+DefaultArchiveFacade ..> UploadStrategy
+
+Archive <|.. ArchiveService
+
+FileController --> ReactiveMetadataService
+ReactiveMetadataService --> SqliteMetadataRepository
+ReactiveMetadataService --> MetadataMapper
+SqliteMetadataRepository --> Metadata
+MetadataMapper ..> MetadataDto
+MetadataMapper ..> MetadataVO
+Metadata "1" o-- "*" Tag
+
+DefaultArchiveFacade ..> UploadRequest
+DefaultArchiveFacade ..> UploadResult
+DefaultArchiveFacade ..> UploadStatus
+DefaultArchiveFacade ..> UploadSession
+DefaultArchiveFacade ..> ChunkRequest
+DefaultArchiveFacade ..> StoredFile
+DefaultArchiveFacade ..> StorageReference
