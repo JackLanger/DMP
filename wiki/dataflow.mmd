@@ -1,39 +1,58 @@
 
 flowchart TB
-    subgraph Clients["Client Entry Points"]
-        Browser["Web Browser"]
-        Desktop["Desktop Client"]
+    subgraph Clients["Client Applications"]
+        Web["Web Portal Client"]
+        Desktop["Desktop Portal Client"]
+        CLI["CLI / curl / HTTP"]
+        External["External Clients"]
     end
 
-    Caddy["Caddy<br/>Ingress / TLS / Reverse Proxy"]
+    Caddy["Caddy<br/>Central Ingress & Routing"]
 
-    subgraph UserLayer["User Authentication"]
-        AuthCentral["AuthCentral<br/>User Authentication Gate"]
+    subgraph Security["AuthGate - FileServer Security Boundary"]
+        direction TB
+        Selector{"Authentication Context"}
+        AuthCentral["AuthCentral<br/>User Authentication"]
+        Secret["SecretService<br/>Service Authentication"]
+        FS["FileServer<br/>Trusted Storage"]
+
+        Selector -->|"User"| AuthCentral
+        Selector -->|"Service"| Secret
+        AuthCentral -->|"Authorized request"| FS
+        Secret -->|"Authorized request"| FS
     end
 
-    subgraph ServiceLayer["Service Authentication"]
-        Secret["SecretService<br/>Service-to-Service Authentication Gate"]
-    end
-
-    subgraph DMP["DMP Backend"]
-        Portal["Portal Server"]
-        FileServer["FileServer"]
+    subgraph Services["DMP Service Layer"]
         Search["SearchService"]
         AI["AI Services"]
+        Other["Additional Services"]
     end
 
-    Browser -->|"HTTP :80"| Caddy
-    Caddy -->|"HTTPS redirect"| Browser
-    Browser <-->|"HTTPS :443"| Caddy
+    subgraph Cocaine["Cocaine - Messaging & Discovery Backend"]
+        Broker["Cocaine Messaging Broker"]
+        Discovery["Service Discovery<br/>Heartbeat / Capabilities"]
+    end
 
+    Web <-->|"HTTPS"| Caddy
     Desktop <-->|"HTTPS"| Caddy
+    CLI <-->|"HTTP / HTTPS"| Caddy
+    External <-->|"HTTP / HTTPS"| Caddy
 
-    Caddy -->|"Serve Portal Client"| Portal
-    Caddy -->|"User requests"| AuthCentral
-    AuthCentral -->|"Authorized requests"| FileServer
+    Caddy -->|"Portal delivery / API routing"| Web
+    Caddy -->|"File requests"| Selector
 
-    Portal -->|"Service requests"| Secret
-    Search -->|"Service requests"| Secret
-    AI -->|"Service requests"| Secret
+    Caddy <-->|"API"| Search
+    Caddy <-->|"API"| AI
+    Caddy <-->|"API"| Other
 
-    Secret -->|"Authenticated requests"| FileServer
+    Search <-->|"Events / Discovery"| Broker
+    AI <-->|"Events / Discovery"| Broker
+    Other <-->|"Events / Discovery"| Broker
+
+    Broker <-->|"Registration / Heartbeats"| Discovery
+
+    Web -.->|"Discovery subscription"| Broker
+
+    style Security fill:#24543b,color:#ffffff
+    style FS fill:#183c2b,color:#ffffff
+    style Cocaine fill:#243b55,color:#ffffff
