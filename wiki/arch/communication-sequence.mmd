@@ -1,0 +1,20 @@
+
+sequenceDiagram
+    participant C as Portal / Client
+    participant G as AuthGate
+    participant F as FileServer
+    participant B as Cocaine
+    participant S as SearchService
+
+    C->>G: Upload file
+    G->>F: Forward authorized upload
+    F->>F: Store file
+    F-->>G: Upload successful (file ID)
+    G-->>C: Upload successful (file ID)
+
+    C->>B: Publish FileUploaded event
+    B-->>S: Distribute FileUploaded event
+    S->>G: Request document
+    G->>F: Authorized read request
+    F-->>G: Document data
+    G-->>S: Document data

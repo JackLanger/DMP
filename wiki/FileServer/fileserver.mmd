@@ -1,0 +1,148 @@
+classDiagram
+direction LR
+namespace FileServer {
+
+
+class FileController {
+    -ArchiveFacade archiveFacade
+    -ReactiveMetadataService metadataService
+    +upload(UploadRequest) UploadResult
+    +getUploadStatus(UUID) UploadStatus
+    +appendChunk(UUID, ChunkRequest) UploadStatus
+    +completeUpload(UUID) StoredFile
+    +download(StorageReference) ArchivedFile
+    +delete(StorageReference) void
+}
+
+class ArchiveFacade {
+    <<interface>>
+    +upload(UploadRequest) UploadResult
+    +getStatus(UUID) UploadStatus
+    +appendChunk(UUID, ChunkRequest) UploadStatus
+    +complete(UUID) StoredFile
+    +download(StorageReference) ArchivedFile
+    +delete(StorageReference) void
+}
+
+class DefaultArchiveFacade {
+    -long bufferSize
+    -Archive archive
+    -ResumableTransferService transfers
+    +upload(UploadRequest) UploadResult
+    +getStatus(UUID) UploadStatus
+    +appendChunk(UUID, ChunkRequest) UploadStatus
+    +complete(UUID) StoredFile
+    +download(StorageReference) ArchivedFile
+    +delete(StorageReference) void
+    -selectStrategy(UploadRequest) UploadStrategy
+}
+
+class UploadStrategy {
+    <<enumeration>>
+    BUFFERED
+    RESUMABLE
+}
+
+class Archive {
+    <<interface>>
+    +store(file) StoredFile
+    +retrieve(reference) ArchivedFile
+    +delete(reference) void
+}
+
+class ArchiveService {
+    -ArchiveContext context
+    -Scheduler scheduler
+    +store(file) StoredFile
+    +retrieve(reference) ArchivedFile
+    +delete(reference) void
+}
+
+class ResumableTransferService {
+    -Path transferRoot
+    -Duration expiry
+    +create(UploadRequest) UploadSession
+    +status(UUID) UploadStatus
+    +append(UUID, ChunkRequest) UploadStatus
+    +complete(UUID) StoredFile
+    +delete(UUID) void
+}
+
+class UploadRequest {
+    +String filename
+    +long size
+    +String checksum
+    +String description
+}
+
+class UploadResult {
+    +boolean completed
+    +UUID transferId
+    +long offset
+    +StoredFile storedFile
+}
+
+class UploadSession {
+    +UUID id
+    +long offset
+    +Instant expiresAt
+}
+
+class UploadStatus {
+    +UUID id
+    +long offset
+    +long length
+    +boolean completed
+}
+
+class ChunkRequest {
+    +long start
+    +long end
+    +long total
+    +byte[] content
+}
+
+class StoredFile {
+    +StorageReference reference
+    +long size
+    +String checksum
+}
+
+class StorageReference {
+    +String id
+}
+
+class ReactiveMetadataService
+class SqliteMetadataRepository
+class MetadataMapper
+class Metadata
+class MetadataDto
+class MetadataVO
+class Tag
+
+}
+
+FileController --> ArchiveFacade
+ArchiveFacade <|.. DefaultArchiveFacade
+
+DefaultArchiveFacade --> Archive
+DefaultArchiveFacade --> ResumableTransferService
+DefaultArchiveFacade ..> UploadStrategy
+
+Archive <|.. ArchiveService
+
+FileController --> ReactiveMetadataService
+ReactiveMetadataService --> SqliteMetadataRepository
+ReactiveMetadataService --> MetadataMapper
+SqliteMetadataRepository --> Metadata
+MetadataMapper ..> MetadataDto
+MetadataMapper ..> MetadataVO
+Metadata "1" o-- "*" Tag
+
+DefaultArchiveFacade ..> UploadRequest
+DefaultArchiveFacade ..> UploadResult
+DefaultArchiveFacade ..> UploadStatus
+DefaultArchiveFacade ..> UploadSession
+DefaultArchiveFacade ..> ChunkRequest
+DefaultArchiveFacade ..> StoredFile
+DefaultArchiveFacade ..> StorageReference
