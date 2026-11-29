@@ -1,0 +1,39 @@
+
+flowchart TB
+    subgraph Clients["Client Entry Points"]
+        Browser["Web Browser"]
+        Desktop["Desktop Client"]
+    end
+
+    Caddy["Caddy<br/>Ingress / TLS / Reverse Proxy"]
+
+    subgraph UserLayer["User Authentication"]
+        AuthCentral["AuthCentral<br/>User Authentication Gate"]
+    end
+
+    subgraph ServiceLayer["Service Authentication"]
+        Secret["SecretService<br/>Service-to-Service Authentication Gate"]
+    end
+
+    subgraph DMP["DMP Backend"]
+        Portal["Portal Server"]
+        FileServer["FileServer"]
+        Search["SearchService"]
+        AI["AI Services"]
+    end
+
+    Browser -->|"HTTP :80"| Caddy
+    Caddy -->|"HTTPS redirect"| Browser
+    Browser <-->|"HTTPS :443"| Caddy
+
+    Desktop <-->|"HTTPS"| Caddy
+
+    Caddy -->|"Serve Portal Client"| Portal
+    Caddy -->|"User requests"| AuthCentral
+    AuthCentral -->|"Authorized requests"| FileServer
+
+    Portal -->|"Service requests"| Secret
+    Search -->|"Service requests"| Secret
+    AI -->|"Service requests"| Secret
+
+    Secret -->|"Authenticated requests"| FileServer
