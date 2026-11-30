@@ -28,6 +28,7 @@ class SqliteApplicationTest {
 	static void properties(DynamicPropertyRegistry registry) {
 		registry.add("metadata.database", () -> directory.resolve("metadata.db").toString());
 		registry.add("archive.upload", () -> directory.resolve("archive").toString());
+		registry.add("archive.buffer-size", () -> "0B");
 		registry.add("spring.grpc.server.port", () -> "0");
 		registry.add("dmp.fileserver.cors.allowed-origins", () -> "http://localhost:1420");
 	}
@@ -48,7 +49,7 @@ class SqliteApplicationTest {
 	}
 
 	@Test
-	void uploadsAndDownloadsUsingTheRealArchiveAndSqliteRepository() {
+	void uploadsAndDownloadsUsingTheRealArchiveAndSqliteRepository() throws Exception {
 		byte[] contents = "SQLite upload".getBytes(StandardCharsets.UTF_8);
 		MultipartBodyBuilder body = new MultipartBodyBuilder();
 		body.part("file", new ByteArrayResource(contents) {
@@ -56,14 +57,18 @@ class SqliteApplicationTest {
 				return "upload.txt";
 			}
 		});
-		body.part("metadata", "{\"description\":\"description\",\"filetype\":\"ARCHIVE\",\"tags\":[\"upload\"]}")
+		String checksum = java.util.HexFormat.of().formatHex(
+				java.security.MessageDigest.getInstance("SHA-256").digest(contents));
+		body.part("metadata", "{\"description\":\"description\",\"filetype\":\"ARCHIVE\",\"tags\":[\"upload\"],\"size\":"
+						+ contents.length + ",\"checksum\":\"" + checksum + "\"}")
 				.contentType(MediaType.APPLICATION_JSON);
 		WebTestClient client = WebTestClient.bindToServer().baseUrl("http://localhost:" + port).build();
 		client.post().uri("/files").contentType(MediaType.MULTIPART_FORM_DATA)
-				.body(BodyInserters.fromMultipartData(body.build())).exchange().expectStatus().isCreated();
+				.body(BodyInserters.fromMultipartData(body.build())).exchange().expectStatus().isAccepted();
 		MetadataDto stored = service.findByTagName("upload").blockFirst(Duration.ofSeconds(10));
 		org.junit.jupiter.api.Assertions.assertNotNull(stored);
 		org.junit.jupiter.api.Assertions.assertEquals("ARCHIVE", stored.fileType());
+		client.post().uri("/files/transfers/{id}/complete", stored.id()).exchange().expectStatus().isOk();
 		client.get().uri("/files/{id}/download", stored.id()).exchange().expectStatus().isOk()
 				.expectBody(byte[].class).isEqualTo(contents);
 	}
@@ -71,9 +76,9 @@ class SqliteApplicationTest {
 	@Test
 	void managesResumableTransfersWithoutCredentials() {
 		WebTestClient client = WebTestClient.bindToServer().baseUrl("http://localhost:" + port).build();
-		String location = client.post().uri("/files/transfers")
+		String location = client.post().uri("/files")
 				.contentType(MediaType.APPLICATION_JSON)
-				.bodyValue("{\"filename\":\"test.txt\",\"size\":3,\"fileType\":\"FILE\",\"sha256\":\"" + "0".repeat(64) + "\"}")
+				.bodyValue("{\"filename\":\"test.txt\",\"size\":3,\"fileType\":\"FILE\",\"description\":\"test transfer\",\"sha256\":\"" + "0".repeat(64) + "\"}")
 				.exchange().expectStatus().isCreated().returnResult(Void.class)
 				.getResponseHeaders().getFirst("Location");
 		org.junit.jupiter.api.Assertions.assertNotNull(location);
@@ -88,7 +93,7 @@ class SqliteApplicationTest {
 		byte[] contents = "typed transfer".getBytes(StandardCharsets.UTF_8);
 		String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(contents));
 		WebTestClient client = WebTestClient.bindToServer().baseUrl("http://localhost:" + port).build();
-		String location = client.post().uri("/files/transfers").contentType(MediaType.APPLICATION_JSON)
+		String location = client.post().uri("/files").contentType(MediaType.APPLICATION_JSON)
 				.bodyValue("{\"filename\":\"typed.txt\",\"size\":" + contents.length + ",\"sha256\":\"" + hash
 						+ "\",\"description\":\"description\",\"fileType\":\"directory\"}")
 				.exchange().expectStatus().isCreated().returnResult(Void.class).getResponseHeaders().getFirst("Location");
@@ -97,7 +102,7 @@ class SqliteApplicationTest {
 				.header("Content-Range", "bytes 0-" + (contents.length - 1) + "/" + contents.length)
 				.bodyValue(contents).exchange().expectStatus().isNoContent();
 		client.post().uri(location + "/complete").exchange().expectStatus().isOk()
-				.expectBody().jsonPath("$.documentId").isNotEmpty();
+				.expectBody().jsonPath("$.reference.id").isNotEmpty();
 		client.get().uri("/files/{id}", location.substring(location.lastIndexOf('/') + 1)).exchange()
 				.expectStatus().isOk().expectBody().jsonPath("$.fileType").isEqualTo("DIRECTORY");
 	}
@@ -106,7 +111,7 @@ class SqliteApplicationTest {
 	void rejectsMissingOrInvalidUploadFileType() {
 		WebTestClient client = WebTestClient.bindToServer().baseUrl("http://localhost:" + port).build();
 		for (String field : new String[] {"", ",\"fileType\":\"image/png\""}) {
-			client.post().uri("/files/transfers").contentType(MediaType.APPLICATION_JSON)
+			client.post().uri("/files").contentType(MediaType.APPLICATION_JSON)
 					.bodyValue("{\"filename\":\"test.txt\",\"size\":0,\"sha256\":\"" + "0".repeat(64) + "\"" + field + "}")
 					.exchange().expectStatus().isBadRequest();
 			MultipartBodyBuilder body = new MultipartBodyBuilder();

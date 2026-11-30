@@ -1,11 +1,14 @@
-package de.dmp.server.controller;
+package de.dmp.server.service.archive;
 
 
 import de.dmp.server.data.dto.MetadataDto;
 import de.dmp.server.data.Metadata;
 import de.dmp.server.service.ReactiveMetadataService;
-import de.dmp.server.service.archive.ArchiveService;
-import de.dmp.server.service.transfer.ResumableTransferService;
+import de.dmp.server.controller.FileController;
+import de.dmp.server.controller.ResumableUploadRequest;
+import de.dmp.server.controller.UploadMetadataRequest;
+import de.dmp.server.service.archive.response.StoredFile;
+import de.dmp.server.service.archive.response.UploadResult;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -14,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -27,6 +31,7 @@ import reactor.core.publisher.Flux;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -52,7 +57,7 @@ class FileControllerTest {
 	private ReactiveMetadataService uploadMetadataService;
 
 	private FileController controller;
-	private ArchiveService archive;
+	private FileSystemArchiveStorage archive;
 	private ResumableTransferService transfers;
 
 
@@ -66,6 +71,10 @@ class FileControllerTest {
 
 		FilePart file = mock(FilePart.class);
 		when(file.filename()).thenReturn(name);
+		var headers = new HttpHeaders();
+		headers.setContentLength(contents.length);
+		when(file.headers()).thenReturn(headers);
+		when(file.content()).thenAnswer(ignored -> Flux.just(DefaultDataBufferFactory.sharedInstance.wrap(contents.clone())));
 		when(file.transferTo(any(Path.class))).thenAnswer(invocation -> Mono.fromRunnable(() -> {
 			try {
 				Files.write(invocation.getArgument(0), contents);
@@ -118,9 +127,11 @@ class FileControllerTest {
 		when(uploadMetadataService.create(any())).thenAnswer(invocation -> Mono.just(new Metadata()));
 		when(uploadMetadataService.findById(any(UUID.class))).thenReturn(Mono.empty());
 		when(uploadMetadataService.update(any(), any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
-		archive = new ArchiveService(uploadDir);
+		when(uploadMetadataService.deleteById(any(UUID.class))).thenReturn(Mono.empty());
+		archive = new FileSystemArchiveStorage(uploadDir);
 		transfers = new ResumableTransferService(uploadDir, Duration.ofHours(24));
-		controller = new FileController(archive, uploadMetadataService, transfers);
+		controller = new FileController(new DefaultArchive(archive, transfers, 10 * 1024 * 1024L),
+				uploadMetadataService);
 	}
 
 	@AfterEach
@@ -222,10 +233,10 @@ class FileControllerTest {
 					return super.getInputStream();
 				}
 			};
-			var mockedArchive = mock(de.dmp.server.service.archive.Archive.class);
-			when(mockedArchive.retrieve(any())).thenReturn(Mono.just(
-					new de.dmp.server.service.archive.ArchivedFile(content, content.contentLength())));
-			var reactiveController = new FileController(mockedArchive, uploadMetadataService, transfers);
+			var mockedArchive = mock(Archive.class);
+			when(mockedArchive.download(any())).thenReturn(Mono.just(
+					new de.dmp.server.service.archive.response.ArchivedFile(content, content.contentLength())));
+			var reactiveController = new FileController(mockedArchive, uploadMetadataService);
 			DataBuffer data = reactiveController.download(id, null, null)
 					.flatMap(response -> DataBufferUtils.join(response.getBody()))
 					.subscribeOn(reactor.core.scheduler.Schedulers.parallel()).block(Duration.ofSeconds(5));
@@ -372,6 +383,22 @@ class FileControllerTest {
 
 	}
 
+	@Test
+	void deletesTheArchivedFileAndItsMetadata() throws Exception {
+		UUID id = UUID.randomUUID();
+		StoredFile stored = archive.store(
+				Flux.just(ByteBuffer.wrap("delete me".getBytes())), "delete.txt")
+				.block(Duration.ofSeconds(5));
+		when(uploadMetadataService.findDtoById(id)).thenReturn(Mono.just(
+				metadata(id, "delete.txt", stored.reference().id())));
+
+		ResponseEntity<Void> response = controller.delete(id).block(Duration.ofSeconds(5));
+
+		assertNotNull(response);
+		assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
+		assertNull(archive.retrieve(stored.reference()).block(Duration.ofSeconds(5)));
+		verify(uploadMetadataService).deleteById(id);
+	}
 
 	@Nested
 	class ResumableUpload {
@@ -381,15 +408,17 @@ class FileControllerTest {
 			byte[] contents = "resumable transfer".getBytes();
 			String sha256 = java.util.HexFormat.of().formatHex(
 					java.security.MessageDigest.getInstance("SHA-256").digest(contents));
-			WebTestClient client = WebTestClient.bindToController(controller).build();
-			TransferStatus started = client.post().uri("/files/transfers")
+			FileController transferController = new FileController(
+					new DefaultArchive(archive, transfers, 0), uploadMetadataService);
+			WebTestClient client = WebTestClient.bindToController(transferController).build();
+			UploadResult.InProgress started = client.post().uri("/files")
 					.contentType(MediaType.APPLICATION_JSON)
 					.bodyValue(new ResumableUploadRequest("report.txt", contents.length, sha256,
 							"description", "ARCHIVE", Set.of("research")))
 					.exchange()
 					.expectStatus().isCreated()
 					.expectHeader().exists("Location")
-					.expectBody(TransferStatus.class).returnResult().getResponseBody();
+					.expectBody(UploadResult.InProgress.class).returnResult().getResponseBody();
 			assertNotNull(started);
 			UUID id = started.transferId();
 			byte[] firstChunk = java.util.Arrays.copyOfRange(contents, 0, 6);
@@ -415,16 +444,16 @@ class FileControllerTest {
 					.expectStatus().isNoContent()
 					.expectHeader().valueEquals("Upload-Offset", Integer.toString(contents.length));
 
-			TransferCompletion completed = client.post().uri("/files/transfers/{id}/complete", id)
+			StoredFile completed = client.post().uri("/files/transfers/{id}/complete", id)
 					.exchange()
 					.expectStatus().isOk()
-					.expectBody(TransferCompletion.class).returnResult().getResponseBody();
-			TransferCompletion retried = client.post().uri("/files/transfers/{id}/complete", id)
+					.expectBody(StoredFile.class).returnResult().getResponseBody();
+			StoredFile retried = client.post().uri("/files/transfers/{id}/complete", id)
 					.exchange()
 					.expectStatus().isOk()
-					.expectBody(TransferCompletion.class).returnResult().getResponseBody();
+					.expectBody(StoredFile.class).returnResult().getResponseBody();
 			assertNotNull(completed);
-			assertEquals(id, completed.documentId());
+			assertEquals(id.toString(), completed.reference().id());
 			assertEquals(completed, retried);
 			assertArchiveContains(uploadDir.resolve(id + ".zip"), contents);
 			var metadata = org.mockito.ArgumentCaptor.forClass(MetadataDto.class);
@@ -446,18 +475,20 @@ class FileControllerTest {
 					return "report.txt";
 				}
 			});
-			body.part("metadata", "{\"description\":\"description\",\"fileType\":\"ARCHIVE\",\"tags\":[\"research\"]}")
+			body.part("metadata", "{\"description\":\"description\",\"fileType\":\"ARCHIVE\",\"tags\":[\"research\"],\"size\":"
+					+ contents.length + "}")
 			    .contentType(MediaType.APPLICATION_JSON);
 
-			String key = WebTestClient.bindToController(controller).build()
+			UploadResult.Completed completed = WebTestClient.bindToController(controller).build()
 					.post().uri("/files")
 					.contentType(MediaType.MULTIPART_FORM_DATA)
 					.body(BodyInserters.fromMultipartData(body.build()))
 					.exchange()
 					.expectStatus().isCreated()
-					.expectBody(String.class).returnResult().getResponseBody();
+					.expectBody(UploadResult.Completed.class).returnResult().getResponseBody();
 
-			assertNotNull(key);
+			assertNotNull(completed);
+			String key = completed.storedFile().reference().id();
 			assertArchiveContains(uploadDir.resolve(key + ".zip"), contents);
 			var created = org.mockito.ArgumentCaptor.forClass(MetadataDto.class);
 			verify(uploadMetadataService).create(created.capture());
@@ -473,12 +504,13 @@ class FileControllerTest {
 			FilePart file = filePart("report.txt", contents);
 			UploadMetadataRequest request = new UploadMetadataRequest(null, "description", "FILE", Set.of("research"));
 
-			ResponseEntity<String> response = controller.upload(file, request)
+			ResponseEntity<UploadResult> response = controller.upload(file, request)
 			                                            .block(Duration.ofSeconds(5));
 
 			assertNotNull(response);
 			assertEquals(HttpStatus.CREATED, response.getStatusCode());
-			assertNotNull(response.getBody());
+			assertInstanceOf(UploadResult.Completed.class, response.getBody());
+			String key = ((UploadResult.Completed) response.getBody()).storedFile().reference().id();
 			var created = org.mockito.ArgumentCaptor.forClass(MetadataDto.class);
 			verify(uploadMetadataService).create(created.capture());
 			assertEquals(
@@ -496,7 +528,7 @@ class FileControllerTest {
 					created.getValue()
 					       .tags()
 			            );
-			assertArchiveContains(uploadDir.resolve(response.getBody() + ".zip"), contents);
+			assertArchiveContains(uploadDir.resolve(key + ".zip"), contents);
 			assertEquals(1, archiveCount());
 			verify(uploadMetadataService, never()).update(any(), any());
 		}
@@ -514,7 +546,7 @@ class FileControllerTest {
 			when(uploadMetadataService.findById(id)).thenReturn(Mono.just(oldMetadata));
 			Files.createFile(uploadDir.resolve("old-storage-key.zip"));
 
-			ResponseEntity<String> response = controller.upload(
+			ResponseEntity<UploadResult> response = controller.upload(
 					                                            file,
 					                                            new UploadMetadataRequest(id, "updated description", "FILE", Set.of("updated"))
 			                                                   )
@@ -522,6 +554,7 @@ class FileControllerTest {
 
 			assertNotNull(response);
 			assertEquals(HttpStatus.CREATED, response.getStatusCode());
+			String key = ((UploadResult.Completed) response.getBody()).storedFile().reference().id();
 			var updated = org.mockito.ArgumentCaptor.forClass(MetadataDto.class);
 			verify(uploadMetadataService).update(eq(oldMetadata), updated.capture());
 			assertEquals(
@@ -540,7 +573,7 @@ class FileControllerTest {
 					       .tags()
 			            );
 			assertFalse(Files.exists(uploadDir.resolve("old-storage-key.zip")));
-			assertArchiveContains(uploadDir.resolve(response.getBody() + ".zip"), contents);
+			assertArchiveContains(uploadDir.resolve(key + ".zip"), contents);
 			verify(uploadMetadataService, never()).create(any());
 		}
 

@@ -1,4 +1,4 @@
-package de.dmp.server.service.archive;
+package de.dmp.server.service.archive.response;
 
 import org.springframework.core.io.Resource;
 

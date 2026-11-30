@@ -63,4 +63,14 @@ public class ReactiveMetadataService {
 			return repository.update(mapper.apply(validated, existing));
 		}).subscribeOn(Schedulers.boundedElastic());
 	}
+
+	public Mono<Void> deleteById(UUID id) {
+		return Mono.<Void>fromRunnable(() -> {
+			try {
+				repository.deleteById(id);
+			} catch (java.sql.SQLException ex) {
+				throw new IllegalStateException("Could not delete metadata " + id, ex);
+			}
+		}).subscribeOn(Schedulers.boundedElastic());
+	}
 }

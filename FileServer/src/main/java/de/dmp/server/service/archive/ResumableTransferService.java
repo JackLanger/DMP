@@ -1,13 +1,7 @@
-package de.dmp.server.service.transfer;
+package de.dmp.server.service.archive;
 
-import de.dmp.server.controller.ResumableUploadRequest;
-import de.dmp.server.controller.TransferStatus;
 import de.dmp.server.data.FileType;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
@@ -34,10 +28,9 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-@Service
-public class ResumableTransferService {
+final class ResumableTransferService {
 
-	public static final int MAX_CHUNK_SIZE = 256 * 1024;
+	static final int MAX_CHUNK_SIZE = 256 * 1024;
 	private static final Pattern SHA256 = Pattern.compile("[0-9a-fA-F]{64}");
 	private static final String STATE_FILE = "transfer.properties";
 
@@ -45,14 +38,7 @@ public class ResumableTransferService {
 	private final Duration expiry;
 	private final Set<UUID> finalizing = new HashSet<>();
 
-	@Autowired
-	public ResumableTransferService(
-			@Value("${archive.upload:data/archive}") String uploadDir,
-			@Value("${archive.transfers.expiry:PT24H}") Duration expiry) throws IOException {
-		this(Path.of(uploadDir), expiry);
-	}
-
-	public ResumableTransferService(Path uploadDir, Duration expiry) throws IOException {
+	ResumableTransferService(Path uploadDir, Duration expiry) throws IOException {
 		if (expiry.isNegative() || expiry.isZero()) {
 			throw new IllegalArgumentException("Transfer expiry must be positive");
 		}
@@ -61,12 +47,12 @@ public class ResumableTransferService {
 		Files.createDirectories(transferRoot);
 	}
 
-	public synchronized TransferStatus create(ResumableUploadRequest request) {
+	synchronized TransferStatus create(TransferRequest request) {
 		if (request.filename() == null || request.filename().isBlank() || request.filename().length() > 255) {
 			throw badRequest("A filename of at most 255 characters is required");
 		}
 		if (request.size() < 0) throw badRequest("Transfer size cannot be negative");
-		if (request.sha256() == null || !SHA256.matcher(request.sha256()).matches()) {
+		if (request.checksum() == null || !SHA256.matcher(request.checksum()).matches()) {
 			throw badRequest("A SHA-256 checksum is required");
 		}
 		if (request.tags() != null && request.tags().stream().anyMatch(Objects::isNull)) {
@@ -84,7 +70,7 @@ public class ResumableTransferService {
 		Properties properties = new Properties();
 		properties.setProperty("filename", encode(request.filename()));
 		properties.setProperty("size", Long.toString(request.size()));
-		properties.setProperty("sha256", request.sha256().toLowerCase());
+		properties.setProperty("sha256", request.checksum().toLowerCase());
 		properties.setProperty("description", encode(request.description() == null ? "" : request.description()));
 		properties.setProperty("filetype", encode(fileType.name()));
 		Set<String> tags = request.tags() == null ? Set.of() : request.tags();
@@ -104,14 +90,14 @@ public class ResumableTransferService {
 		}
 	}
 
-	public synchronized TransferStatus status(UUID id) {
+	synchronized TransferStatus status(UUID id) {
 		cleanupExpired();
 		Properties properties = load(id);
 		reconcileCheckpoint(id, properties);
 		return status(id, properties);
 	}
 
-	public synchronized TransferStatus append(UUID id, long start, long end, long total, byte[] chunk) {
+	synchronized TransferStatus append(UUID id, long start, long end, long total, byte[] chunk) {
 		cleanupExpired();
 		if (chunk == null || chunk.length == 0 || chunk.length > MAX_CHUNK_SIZE) {
 			throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "Chunk must contain 1 byte to 256 KiB");
@@ -151,7 +137,7 @@ public class ResumableTransferService {
 		}
 	}
 
-	public synchronized Upload complete(UUID id) {
+	synchronized Upload complete(UUID id) {
 		cleanupExpired();
 		Properties properties = load(id);
 		reconcileCheckpoint(id, properties);
@@ -176,7 +162,7 @@ public class ResumableTransferService {
 				tags, checksum, completedStorageKey);
 	}
 
-	public synchronized void markCompleted(UUID id, String storageKey) {
+	synchronized void markCompleted(UUID id, String storageKey) {
 		Properties properties = load(id);
 		properties.setProperty("completed", storageKey);
 		try {
@@ -186,7 +172,7 @@ public class ResumableTransferService {
 		}
 	}
 
-	public synchronized void delete(UUID id) {
+	synchronized void delete(UUID id) {
 		if (finalizing.contains(id)) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT, "Transfer is being completed");
 		}
@@ -198,16 +184,15 @@ public class ResumableTransferService {
 		}
 	}
 
-	public synchronized boolean beginFinalization(UUID id) {
+	synchronized boolean beginFinalization(UUID id) {
 		return finalizing.add(id);
 	}
 
-	public synchronized void endFinalization(UUID id) {
+	synchronized void endFinalization(UUID id) {
 		finalizing.remove(id);
 	}
 
-	@Scheduled(fixedDelayString = "${archive.transfers.cleanup-interval:3600000}")
-	public synchronized void cleanupExpired() {
+	synchronized void cleanupExpired() {
 		try (DirectoryStream<Path> directories = Files.newDirectoryStream(transferRoot)) {
 			Instant now = Instant.now();
 			for (Path directory : directories) {
@@ -333,7 +318,7 @@ public class ResumableTransferService {
 		return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
 	}
 
-	public record Upload(UUID id, Path path, String filename, String description, String filetype, Set<String> tags,
+	record Upload(UUID id, Path path, String filename, String description, String filetype, Set<String> tags,
 			String sha256, String completedStorageKey) {
 	}
 }

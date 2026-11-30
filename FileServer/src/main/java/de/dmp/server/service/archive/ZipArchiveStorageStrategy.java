@@ -2,6 +2,8 @@ package de.dmp.server.service.archive;
 
 import org.springframework.core.io.InputStreamResource;
 
+import de.dmp.server.service.archive.response.ArchivedFile;
+
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -16,7 +18,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
-public final class ZipArchiveStorageStrategy implements ArchiveStorageStrategy {
+final class ZipArchiveStorageStrategy implements ArchiveStorageStrategy {
 
 	@Override
 	public String extension() {
