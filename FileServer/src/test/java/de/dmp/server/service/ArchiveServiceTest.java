@@ -1,8 +1,6 @@
 package de.dmp.server.service;
 
-import de.dmp.server.data.dto.MetadataDto;
 import de.dmp.server.service.archive.ArchiveService;
-import de.dmp.server.service.archive.ArchivedFile;
 import de.dmp.server.service.archive.ArchiveContext;
 import de.dmp.server.service.archive.ArchiveStorageStrategy;
 import de.dmp.server.service.archive.ZipArchiveStorageStrategy;
@@ -10,18 +8,21 @@ import de.dmp.server.service.archive.ops.ArchiveOperation;
 import de.dmp.server.service.archive.ops.DeleteOperation;
 import de.dmp.server.service.archive.ops.RetrieveOperation;
 import de.dmp.server.service.archive.ops.StoreOperation;
+import de.dmp.server.service.archive.response.ArchivedFile;
+import de.dmp.server.service.archive.response.StorageReference;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.http.codec.multipart.FilePart;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -29,6 +30,7 @@ import java.util.Set;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -58,38 +60,29 @@ class ArchiveServiceTest {
 		archive.close();
 	}
 
-	private FilePart filePart(byte[] contents) {
-
-		FilePart file = mock(FilePart.class);
-		when(file.transferTo(any(Path.class))).thenAnswer(invocation -> Mono.fromRunnable(() -> {
-			try {
-				Files.write(invocation.getArgument(0), contents);
-			} catch (IOException ex) {
-				throw new UncheckedIOException(ex);
-			}
-		}));
-		return file;
+	private Flux<ByteBuffer> content(byte[] contents) {
+		return Flux.just(ByteBuffer.wrap(contents));
 	}
 
 	@Test
 	void storesAndRetrievesArchives() throws Exception {
 
 		byte[] contents = "archive contents".getBytes();
-		String firstKey = archive.store(filePart(contents)).block(Duration.ofSeconds(5));
-		String secondKey = archive.store(filePart(contents)).block(Duration.ofSeconds(5));
+		String firstKey = archive.store(content(contents), "file.txt").block(Duration.ofSeconds(5)).reference().id();
+		String secondKey = archive.store(content(contents), "file.txt").block(Duration.ofSeconds(5)).reference().id();
 		assertNotEquals(firstKey, secondKey);
 
 		for (String key : Set.of(firstKey, secondKey)) {
-			MetadataDto metadata = new MetadataDto("file.txt", "description", key, "FILE", Set.of());
-			ArchivedFile result = archive.retrieve(metadata).block(Duration.ofSeconds(5));
+			StorageReference reference = new StorageReference(key);
+			ArchivedFile result = archive.retrieve(reference).block(Duration.ofSeconds(5));
 			assertNotNull(result);
 			assertEquals(contents.length, result.size());
 			try (var input = result.content()
 			                       .getInputStream()) {
 				assertArrayEquals(contents, input.readAllBytes());
 			}
-			archive.delete(key).block(Duration.ofSeconds(5));
-			assertNull(archive.retrieve(metadata).block(Duration.ofSeconds(5)));
+			archive.delete(reference).block(Duration.ofSeconds(5));
+			assertNull(archive.retrieve(reference).block(Duration.ofSeconds(5)));
 		}
 		try (var files = Files.list(uploadDir)) {
 			assertEquals(0, files.count());
@@ -103,11 +96,13 @@ class ArchiveServiceTest {
 		Files.write(source, contents);
 		String key = java.util.UUID.randomUUID().toString();
 
-		assertEquals(key, archive.store(source, "report.txt", key).block(Duration.ofSeconds(5)));
-		assertEquals(key, archive.store(source, "report.txt", key).block(Duration.ofSeconds(5)));
+		assertEquals(key, archive.store(source, "report.txt", new StorageReference(key)).block(Duration.ofSeconds(5))
+				.reference().id());
+		assertEquals(key, archive.store(source, "report.txt", new StorageReference(key)).block(Duration.ofSeconds(5))
+				.reference().id());
 
-		MetadataDto metadata = new MetadataDto("report.txt", "description", key, "FILE", Set.of());
-		ArchivedFile result = archive.retrieve(metadata).block(Duration.ofSeconds(5));
+		StorageReference reference = new StorageReference(key);
+		ArchivedFile result = archive.retrieve(reference).block(Duration.ofSeconds(5));
 		assertNotNull(result);
 		assertEquals(java.util.HexFormat.of().formatHex(
 				java.security.MessageDigest.getInstance("SHA-256").digest(contents)), result.sha256());
@@ -116,8 +111,9 @@ class ArchiveServiceTest {
 		}
 
 		Files.writeString(source, "different contents");
-		assertThrows(RuntimeException.class, () -> archive.store(source, "report.txt", key).block(Duration.ofSeconds(5)));
-		try (var input = archive.retrieve(metadata).block(Duration.ofSeconds(5)).content().getInputStream()) {
+		assertThrows(RuntimeException.class,
+				() -> archive.store(source, "report.txt", reference).block(Duration.ofSeconds(5)));
+		try (var input = archive.retrieve(reference).block(Duration.ofSeconds(5)).content().getInputStream()) {
 			assertArrayEquals(contents, input.readAllBytes());
 		}
 	}
@@ -141,27 +137,30 @@ class ArchiveServiceTest {
 			};
 			try (var service = new ArchiveService(uploadDir, 1, List.of(raw, new ZipArchiveStorageStrategy()))) {
 				byte[] contents = "raw data".getBytes();
-				FilePart file = filePart(contents);
-				when(file.filename()).thenReturn("file.raw");
-				String multipartKey = service.store(file).block(Duration.ofSeconds(5));
+				String multipartKey = service.store(content(contents), "file.raw").block(Duration.ofSeconds(5))
+						.reference().id();
 				assertTrue(Files.exists(uploadDir.resolve(multipartKey + ".raw")));
-				MetadataDto multipart = new MetadataDto("file.raw", "", multipartKey, "FILE", Set.of());
-				try (var input = service.retrieve(multipart).block(Duration.ofSeconds(5)).content().getInputStream()) {
+				try (var input = service.retrieve(new StorageReference(multipartKey)).block(Duration.ofSeconds(5))
+						.content().getInputStream()) {
 					assertArrayEquals(contents, input.readAllBytes());
 				}
 
 				Path source = uploadDir.resolve("source");
 				Files.write(source, contents);
-				assertEquals("transfer", service.store(source, "file.raw", "transfer").block(Duration.ofSeconds(5)));
-				assertEquals("transfer", service.store(source, "file.raw", "transfer").block(Duration.ofSeconds(5)));
+				assertEquals("transfer", service.store(source, "file.raw", new StorageReference("transfer"))
+						.block(Duration.ofSeconds(5)).reference().id());
+				assertEquals("transfer", service.store(source, "file.raw", new StorageReference("transfer"))
+						.block(Duration.ofSeconds(5)).reference().id());
 				Files.writeString(source, "different");
-				assertThrows(RuntimeException.class, () -> service.store(source, "file.raw", "transfer").block(Duration.ofSeconds(5)));
+				assertThrows(RuntimeException.class, () -> service.store(
+						source, "file.raw", new StorageReference("transfer")).block(Duration.ofSeconds(5)));
 
 				Path directory = Files.createDirectory(uploadDir.resolve("directory"));
 				Files.write(directory.resolve("child"), contents);
-				assertEquals("directory-key", service.store(directory, "directory", "directory-key").block(Duration.ofSeconds(5)));
-				MetadataDto directoryMetadata = new MetadataDto("directory", "", "directory-key", "DIRECTORY", Set.of());
-				try (var input = service.retrieve(directoryMetadata).block(Duration.ofSeconds(5)).content().getInputStream()) {
+				assertEquals("directory-key", service.store(directory, "directory", new StorageReference("directory-key"))
+						.block(Duration.ofSeconds(5)).reference().id());
+				try (var input = service.retrieve(new StorageReference("directory-key")).block(Duration.ofSeconds(5))
+						.content().getInputStream()) {
 					assertArrayEquals(contents, input.readAllBytes());
 				}
 
@@ -170,13 +169,13 @@ class ArchiveServiceTest {
 					zip.write(contents);
 					zip.closeEntry();
 				}
-				MetadataDto legacy = new MetadataDto("old.txt", "", "legacy", "FILE", Set.of());
-				try (var input = service.retrieve(legacy).block(Duration.ofSeconds(5)).content().getInputStream()) {
+				try (var input = service.retrieve(new StorageReference("legacy")).block(Duration.ofSeconds(5))
+						.content().getInputStream()) {
 					assertArrayEquals(contents, input.readAllBytes());
 				}
-				service.delete(multipartKey).block(Duration.ofSeconds(5));
+				service.delete(new StorageReference(multipartKey)).block(Duration.ofSeconds(5));
 				assertFalse(Files.exists(uploadDir.resolve(multipartKey + ".raw")));
-				service.delete("legacy").block(Duration.ofSeconds(5));
+				service.delete(new StorageReference("legacy")).block(Duration.ofSeconds(5));
 				assertFalse(Files.exists(uploadDir.resolve("legacy.zip")));
 			}
 		}
@@ -202,10 +201,8 @@ class ArchiveServiceTest {
 	@Test
 	void transferFailuresAreReportedAndTemporaryFilesRemoved() throws Exception {
 
-		FilePart file = mock(FilePart.class);
-		when(file.transferTo(any(Path.class))).thenReturn(Mono.error(new IllegalStateException("transfer failed")));
-		assertThrows(IllegalStateException.class,
-				() -> archive.store(file).block(Duration.ofSeconds(5)));
+		assertThrows(IllegalStateException.class, () -> archive.store(
+				Flux.error(new IllegalStateException("transfer failed")), "failure.txt").block(Duration.ofSeconds(5)));
 		try (var files = Files.list(uploadDir)) {
 			assertEquals(0, files.count());
 		}
@@ -215,15 +212,18 @@ class ArchiveServiceTest {
 	void reactiveStoreTransfersOnceAndRetrievesArchive() throws Exception {
 
 		byte[] contents = "reactive archive contents".getBytes();
-		FilePart file = filePart(contents);
-		Mono<String> result = archive.store(file);
-		verify(file, times(0)).transferTo(any(Path.class));
+		var subscriptions = new java.util.concurrent.atomic.AtomicInteger();
+		Flux<ByteBuffer> source = Flux.defer(() -> {
+			subscriptions.incrementAndGet();
+			return content(contents);
+		});
+		var result = archive.store(source, "file.txt");
+		assertEquals(0, subscriptions.get());
 
-		String key = result.subscribeOn(Schedulers.parallel()).block(Duration.ofSeconds(5));
-		assertEquals(key, result.block(Duration.ofSeconds(5)));
-		verify(file, times(1)).transferTo(any(Path.class));
-		MetadataDto metadata = new MetadataDto("file.txt", "description", key, "FILE", Set.of());
-		try (var input = archive.retrieve(metadata).block(Duration.ofSeconds(5)).content().getInputStream()) {
+		String key = result.subscribeOn(Schedulers.parallel()).block(Duration.ofSeconds(5)).reference().id();
+		assertEquals(key, result.block(Duration.ofSeconds(5)).reference().id());
+		assertEquals(1, subscriptions.get());
+		try (var input = archive.retrieve(new StorageReference(key)).block(Duration.ofSeconds(5)).content().getInputStream()) {
 			assertArrayEquals(contents, input.readAllBytes());
 		}
 		try (var files = Files.list(uploadDir)) {
@@ -235,17 +235,10 @@ class ArchiveServiceTest {
 	@Test
 	void reactiveTransferFailureCleansTemporaryFile() throws Exception {
 
-		FilePart file = mock(FilePart.class);
 		var failure = new IllegalStateException("transfer failed");
-		when(file.transferTo(any(Path.class))).thenAnswer(invocation -> Mono.fromRunnable(() -> {
-			try {
-				Files.writeString(invocation.getArgument(0), "partial upload");
-			} catch (IOException ex) {
-				throw new UncheckedIOException(ex);
-			}
-		}).then(Mono.error(failure)));
+		Flux<ByteBuffer> source = Flux.concat(content("partial upload".getBytes()), Flux.error(failure));
 		IllegalStateException actual = assertThrows(IllegalStateException.class,
-				() -> archive.store(file).block(Duration.ofSeconds(5)));
+				() -> archive.store(source, "file.txt").block(Duration.ofSeconds(5)));
 		assertSame(failure, actual);
 		try (var files = Files.list(uploadDir)) {
 			assertEquals(0, files.count());
@@ -255,38 +248,32 @@ class ArchiveServiceTest {
 	@Test
 	void cancellingSubscriberDoesNotInterruptTransferOrCleanFileEarly() throws Exception {
 
-		FilePart file = mock(FilePart.class);
-		var destination = new CompletableFuture<Path>();
-		Sinks.Empty<Void> transfer = Sinks.empty();
-		when(file.transferTo(any(Path.class))).thenAnswer(invocation -> Mono.defer(() -> {
-			destination.complete(invocation.getArgument(0));
-			return transfer.asMono();
-		}));
-		Mono<String> result = archive.store(file);
+		Sinks.Many<ByteBuffer> transfer = Sinks.many().unicast().onBackpressureBuffer();
+		CountDownLatch subscribed = new CountDownLatch(1);
+		Flux<ByteBuffer> source = Flux.defer(() -> {
+			subscribed.countDown();
+			return transfer.asFlux();
+		});
+		var result = archive.store(source, "file.txt");
 		var subscription = result.subscribe();
-		Path temporary = destination.get(5, TimeUnit.SECONDS);
+		assertTrue(subscribed.await(5, TimeUnit.SECONDS));
 		subscription.dispose();
-		assertTrue(Files.exists(temporary));
 		byte[] contents = "completed after cancellation".getBytes();
-		Files.write(temporary, contents);
-		assertEquals(Sinks.EmitResult.OK, transfer.tryEmitEmpty());
+		assertEquals(Sinks.EmitResult.OK, transfer.tryEmitNext(ByteBuffer.wrap(contents)));
+		assertEquals(Sinks.EmitResult.OK, transfer.tryEmitComplete());
 
-		String key = result.block(Duration.ofSeconds(5));
-		assertFalse(Files.exists(temporary));
-		MetadataDto metadata = new MetadataDto("file.txt", "description", key, "FILE", Set.of());
-		try (var input = archive.retrieve(metadata).block(Duration.ofSeconds(5)).content().getInputStream()) {
+		String key = result.block(Duration.ofSeconds(5)).reference().id();
+		try (var input = archive.retrieve(new StorageReference(key)).block(Duration.ofSeconds(5)).content().getInputStream()) {
 			assertArrayEquals(contents, input.readAllBytes());
 		}
-		verify(file, times(1)).transferTo(any(Path.class));
 	}
 
 	@Test
 	void corruptArchiveErrorsPropagateFromRetrieve() throws Exception {
 
 		Files.writeString(uploadDir.resolve("bad.zip"), "not a zip");
-		MetadataDto metadata = new MetadataDto("file.txt", "description", "bad", "FILE", Set.of());
 		RuntimeException failure = assertThrows(RuntimeException.class,
-				() -> archive.retrieve(metadata).block(Duration.ofSeconds(5)));
+				() -> archive.retrieve(new StorageReference("bad")).block(Duration.ofSeconds(5)));
 		assertInstanceOf(IOException.class, failure.getCause());
 	}
 
@@ -302,8 +289,7 @@ class ArchiveServiceTest {
 			zip.write("second".getBytes());
 			zip.closeEntry();
 		}
-		MetadataDto metadata = new MetadataDto("file.txt", "description", "multiple", "FILE", Set.of());
-		ArchivedFile result = archive.retrieve(metadata).block(Duration.ofSeconds(5));
+		ArchivedFile result = archive.retrieve(new StorageReference("multiple")).block(Duration.ofSeconds(5));
 		assertNotNull(result);
 		assertEquals(5, result.size());
 		var input = result.content()
@@ -316,23 +302,22 @@ class ArchiveServiceTest {
 	@Test
 	void missingAndEmptyArchivesReturnEmptyResults() throws Exception {
 
-		MetadataDto missing = new MetadataDto("file.txt", "description", "missing", "FILE", Set.of());
-		assertNull(archive.retrieve(missing).block(Duration.ofSeconds(5)));
+		assertNull(archive.retrieve(new StorageReference("missing")).block(Duration.ofSeconds(5)));
 		try (var zip = new ZipOutputStream(Files.newOutputStream(uploadDir.resolve("empty.zip")))) {
 			zip.finish();
 		}
-		MetadataDto empty = new MetadataDto("file.txt", "description", "empty", "FILE", Set.of());
-		assertNull(archive.retrieve(empty).block(Duration.ofSeconds(5)));
+		assertNull(archive.retrieve(new StorageReference("empty")).block(Duration.ofSeconds(5)));
 	}
 
 	@Test
 	void openingRetrievedContentReportsArchiveRemoval() throws Exception {
 
-		String key = archive.store(filePart("content".getBytes())).block(Duration.ofSeconds(5));
-		MetadataDto metadata = new MetadataDto("file.txt", "description", key, "FILE", Set.of());
-		ArchivedFile result = archive.retrieve(metadata).block(Duration.ofSeconds(5));
+		String key = archive.store(content("content".getBytes()), "file.txt").block(Duration.ofSeconds(5))
+				.reference().id();
+		StorageReference reference = new StorageReference(key);
+		ArchivedFile result = archive.retrieve(reference).block(Duration.ofSeconds(5));
 		assertNotNull(result);
-		archive.delete(key).block(Duration.ofSeconds(5));
+		archive.delete(reference).block(Duration.ofSeconds(5));
 		assertThrows(IOException.class, () -> result.content()
 		                                            .getInputStream());
 	}
@@ -341,7 +326,7 @@ class ArchiveServiceTest {
 	void rejectsPathsOutsideArchiveDirectory() {
 
 		RuntimeException failure = assertThrows(RuntimeException.class,
-				() -> archive.delete("../outside").block(Duration.ofSeconds(5)));
+				() -> archive.delete(new StorageReference("../outside")).block(Duration.ofSeconds(5)));
 		assertInstanceOf(IOException.class, failure.getCause());
 	}
 
@@ -349,7 +334,7 @@ class ArchiveServiceTest {
 	void deletesOnlyOnSubscription() throws Exception {
 		Path path = uploadDir.resolve("lazy.zip");
 		Files.createFile(path);
-		Mono<Void> deletion = archive.delete("lazy");
+		Mono<Void> deletion = archive.delete(new StorageReference("lazy"));
 		assertTrue(Files.exists(path));
 		deletion.block(Duration.ofSeconds(5));
 		assertFalse(Files.exists(path));
@@ -365,17 +350,18 @@ class ArchiveServiceTest {
 		var context = ArchiveContext.create(uploadDir);
 		var scheduler = Schedulers.newBoundedElastic(1, 10, "archive-test");
 		try {
-			ArchiveOperation<String> store = new StoreOperation(filePart("content".getBytes()));
-			String key = store.execute(context, scheduler).block(Duration.ofSeconds(5));
-			assertNotNull(key);
+			ArchiveOperation<de.dmp.server.service.archive.response.StoredFile> store =
+					new StoreOperation(content("content".getBytes()), "file.txt");
+			var stored = store.execute(context, scheduler).block(Duration.ofSeconds(5));
+			assertNotNull(stored);
 			ArchiveOperation<ArchivedFile> retrieve = new RetrieveOperation(
-					new MetadataDto("file.txt", "description", key, "FILE", Set.of()));
+					stored.reference());
 			ArchivedFile result = retrieve.execute(context, scheduler).block(Duration.ofSeconds(5));
 			assertNotNull(result);
 			try (var input = result.content().getInputStream()) {
 				assertArrayEquals("content".getBytes(), input.readAllBytes());
 			}
-			ArchiveOperation<Void> delete = new DeleteOperation(key);
+			ArchiveOperation<Void> delete = new DeleteOperation(stored.reference());
 			delete.execute(context, scheduler).block(Duration.ofSeconds(5));
 			assertNull(retrieve.execute(context, scheduler).block(Duration.ofSeconds(5)));
 		} finally {

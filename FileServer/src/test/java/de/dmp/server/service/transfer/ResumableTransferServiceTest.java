@@ -1,6 +1,5 @@
 package de.dmp.server.service.transfer;
 
-import de.dmp.server.controller.ResumableUploadRequest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpStatus;
@@ -24,8 +23,8 @@ class ResumableTransferServiceTest {
 		return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
 	}
 
-	private ResumableUploadRequest request(byte[] content) throws Exception {
-		return new ResumableUploadRequest("report.txt", content.length, sha256(content),
+	private TransferRequest request(byte[] content) throws Exception {
+		return new TransferRequest("report.txt", content.length, sha256(content),
 				"description", "archive", Set.of("research"));
 	}
 
@@ -98,7 +97,7 @@ class ResumableTransferServiceTest {
 		}
 		assertEquals("FILE", new ResumableTransferService(uploadDir, Duration.ofHours(1)).complete(id).filetype());
 		for (String type : new String[] {null, "", "image/png"}) {
-			var invalid = new ResumableUploadRequest("file", 0, sha256(new byte[0]), "description", type, Set.of());
+			var invalid = new TransferRequest("file", 0, sha256(new byte[0]), "description", type, Set.of());
 			assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class, () -> service.create(invalid)).getStatusCode());
 		}
 	}

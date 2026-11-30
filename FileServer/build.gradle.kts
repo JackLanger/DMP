@@ -14,7 +14,7 @@ plugins {
 }
 
 group = "de.dmp.server"
-version = File("VERSION").readText().trim()
+version = file("VERSION").readText().trim()
 
 java {
     toolchain {

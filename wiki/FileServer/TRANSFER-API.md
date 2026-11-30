@@ -1,9 +1,9 @@
 # Uploading files with the transfer API
 
-The resumable transfer API separates session creation from uploading. A
-successful `201 Created` response means only that the session exists; the file
-is not available as a document until the chunks have been uploaded and the
-session has been completed.
+The upload API uses one `POST /files` operation to choose buffered or
+resumable storage. A metadata-only JSON request starts a resumable session;
+multipart requests supply the content stream as well. A transfer is not
+downloadable until its content is complete and the session has been finalized.
 
 ## Protocol
 
@@ -13,7 +13,7 @@ All requests require `X-User` and `Authorization: Bearer <accessToken>`
 headers. Obtain a token by signing in to SecretService. All authenticated users
 can access all transfers until file-level access control is implemented.
 
-1. **Create a session:** Send `POST /files/transfers` with
+1. **Create a session:** Send `POST /files` with
    `Content-Type: application/json` and a JSON object containing:
    - `filename`: the file name.
    - `size`: the total file size in bytes.
@@ -21,8 +21,13 @@ can access all transfers until file-level access control is implemented.
    - `fileType`: `FILE`, `DIRECTORY`, or `ARCHIVE` (case-insensitive).
    - `description`: a description, and `tags`: an array of strings.
 
-   Save the returned `transferId` immediately. The response includes `offset`,
-   `length`, `expiresAt`, and `completed`. A new session starts at offset 0.
+   This metadata-only initiation is for uploads above the configured
+   `ARCHIVE_BUFFER_SIZE` (default `10MB`). Smaller files should be sent as a
+   multipart upload to the same `POST /files` endpoint. Save the returned
+   `transferId` immediately. The response includes `offset`, `length`, and a
+   `state` of `inProgress`. A new session starts at offset 0. Transfer metadata
+   is recorded at initiation and is removed if the session is explicitly
+   cancelled.
 2. **Upload chunks:** Send sequential `PATCH /files/transfers/{transferId}`
    requests with a binary request body of at most 256 KiB. Set
    `Content-Type: application/octet-stream` and
@@ -32,14 +37,17 @@ can access all transfers until file-level access control is implemented.
    and its `Upload-Offset` header gives the next byte to send.
 3. **Complete:** When the offset equals the file length, send
    `POST /files/transfers/{transferId}/complete`. The server verifies the
-   checksum and persists the document. The JSON response contains `transferId`,
-   `documentId`, and `sha256`. An empty file needs no PATCH requests.
+   checksum and stores the archive. Metadata is recorded at initiation, but
+   the file becomes downloadable only after completion. The JSON response has
+   the same `StoredFile` shape as a buffered upload (`reference`, `size`, and
+   `checksum`). An empty file needs no PATCH requests.
 
 If a request fails or the connection is lost, query
-`GET /files/transfers/{transferId}` and resume at the returned `offset`. Use
-the original file: the status response does not expose its original checksum,
-but completion checks the entire uploaded content against the checksum supplied
-at creation. A `409 Conflict` can indicate a conflicting range or incomplete
+`GET /files/transfers/{transferId}` and resume at the returned `offset`. The
+status response includes `id`, `offset`, `length`, and `completed`. Use the
+original file: the status response does not expose its original checksum, but
+completion checks the entire uploaded content against the checksum supplied
+at initiation. A `409 Conflict` can indicate a conflicting range or incomplete
 transfer; a checksum mismatch at completion returns `422`. A successful
 completion can be retried while the session exists. Sessions eventually expire
 after inactivity; deleting a session with `DELETE /files/transfers/{transferId}`
@@ -98,7 +106,7 @@ try {
   if (resumeId) {
     status = await (await request(`/files/transfers/${encodeURIComponent(resumeId)}`)).json();
   } else {
-    status = await (await request("/files/transfers", {
+    status = await (await request("/files", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -150,7 +158,7 @@ try {
   const result = await (await request(`/files/transfers/${encodeURIComponent(id)}/complete`, {
     method: "POST",
   })).json();
-  console.log("Document ID:", result.documentId);
+  console.log("Document ID:", result.reference.id);
 } finally {
   await file.close();
 }

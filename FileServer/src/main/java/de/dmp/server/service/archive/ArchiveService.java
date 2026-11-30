@@ -1,12 +1,15 @@
 package de.dmp.server.service.archive;
 
-import de.dmp.server.data.dto.MetadataDto;
 import de.dmp.server.service.archive.ops.ArchiveOperation;
 import de.dmp.server.service.archive.ops.DeleteOperation;
 import de.dmp.server.service.archive.ops.RetrieveOperation;
 import de.dmp.server.service.archive.ops.StoreOperation;
 import de.dmp.server.service.archive.ops.StorePathOperation;
-import org.springframework.http.codec.multipart.FilePart;
+import de.dmp.server.service.archive.response.ArchivedFile;
+import de.dmp.server.service.archive.response.StoredFile;
+import de.dmp.server.service.archive.response.StorageReference;
+
+import org.reactivestreams.Publisher;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
@@ -43,23 +46,23 @@ public class ArchiveService implements Archive {
 	}
 
 	@Override
-	public Mono<String> store(FilePart file) {
-		return execute(new StoreOperation(file));
+	public Mono<StoredFile> store(Publisher<java.nio.ByteBuffer> content, String filename) {
+		return execute(new StoreOperation(content, filename));
 	}
 
 	@Override
-	public Mono<String> store(Path source, String filename, String storageKey) {
-		return execute(new StorePathOperation(source, filename, storageKey));
+	public Mono<StoredFile> store(Path source, String filename, StorageReference reference) {
+		return execute(new StorePathOperation(source, filename, reference));
 	}
 
 	@Override
-	public Mono<Void> delete(String storageKey) {
-		return execute(new DeleteOperation(storageKey));
+	public Mono<Void> delete(StorageReference reference) {
+		return execute(new DeleteOperation(reference));
 	}
 
 	@Override
-	public Mono<ArchivedFile> retrieve(MetadataDto metadataDto) {
-		return execute(new RetrieveOperation(metadataDto));
+	public Mono<ArchivedFile> retrieve(StorageReference reference) {
+		return execute(new RetrieveOperation(reference));
 	}
 
 	private <T> Mono<T> execute(ArchiveOperation<T> operation) {

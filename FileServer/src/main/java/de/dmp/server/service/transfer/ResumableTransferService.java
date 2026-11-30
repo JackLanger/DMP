@@ -1,7 +1,5 @@
 package de.dmp.server.service.transfer;
 
-import de.dmp.server.controller.ResumableUploadRequest;
-import de.dmp.server.controller.TransferStatus;
 import de.dmp.server.data.FileType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -61,12 +59,12 @@ public class ResumableTransferService {
 		Files.createDirectories(transferRoot);
 	}
 
-	public synchronized TransferStatus create(ResumableUploadRequest request) {
+	public synchronized TransferStatus create(TransferRequest request) {
 		if (request.filename() == null || request.filename().isBlank() || request.filename().length() > 255) {
 			throw badRequest("A filename of at most 255 characters is required");
 		}
 		if (request.size() < 0) throw badRequest("Transfer size cannot be negative");
-		if (request.sha256() == null || !SHA256.matcher(request.sha256()).matches()) {
+		if (request.checksum() == null || !SHA256.matcher(request.checksum()).matches()) {
 			throw badRequest("A SHA-256 checksum is required");
 		}
 		if (request.tags() != null && request.tags().stream().anyMatch(Objects::isNull)) {
@@ -84,7 +82,7 @@ public class ResumableTransferService {
 		Properties properties = new Properties();
 		properties.setProperty("filename", encode(request.filename()));
 		properties.setProperty("size", Long.toString(request.size()));
-		properties.setProperty("sha256", request.sha256().toLowerCase());
+		properties.setProperty("sha256", request.checksum().toLowerCase());
 		properties.setProperty("description", encode(request.description() == null ? "" : request.description()));
 		properties.setProperty("filetype", encode(fileType.name()));
 		Set<String> tags = request.tags() == null ? Set.of() : request.tags();

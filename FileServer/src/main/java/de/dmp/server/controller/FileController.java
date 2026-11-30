@@ -5,9 +5,14 @@ import de.dmp.server.data.FileType;
 import de.dmp.server.data.dto.MetadataDto;
 import de.dmp.server.data.Metadata;
 import de.dmp.server.service.ReactiveMetadataService;
-import de.dmp.server.service.archive.Archive;
-import de.dmp.server.service.archive.ArchivedFile;
-import de.dmp.server.service.transfer.ResumableTransferService;
+import de.dmp.server.service.archive.ArchiveFacade;
+import de.dmp.server.service.archive.request.ChunkRequest;
+import de.dmp.server.service.archive.request.UploadRequest;
+import de.dmp.server.service.archive.response.ArchivedFile;
+import de.dmp.server.service.archive.response.StorageReference;
+import de.dmp.server.service.archive.response.StoredFile;
+import de.dmp.server.service.archive.response.UploadResult;
+import de.dmp.server.service.archive.response.UploadStatus;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.buffer.DataBuffer;
@@ -27,6 +32,8 @@ import java.io.InputStream;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.nio.ByteBuffer;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -38,15 +45,13 @@ import java.util.regex.Pattern;
 @RestControllerAdvice
 public class FileController {
 
-	private final Archive archive;
+	private final ArchiveFacade archiveFacade;
 	private final ReactiveMetadataService metadataService;
-	private final ResumableTransferService transfers;
 
 	@Autowired
-	public FileController(Archive archive, ReactiveMetadataService metadataService, ResumableTransferService transfers) {
+	public FileController(ArchiveFacade archiveFacade, ReactiveMetadataService metadataService) {
 		this.metadataService = metadataService;
-		this.archive = archive;
-		this.transfers = transfers;
+		this.archiveFacade = archiveFacade;
 	}
 
 	@GetMapping("/all")
@@ -74,9 +79,18 @@ public class FileController {
 			@RequestHeader(value = HttpHeaders.IF_RANGE, required = false) String ifRange) {
 
 		return metadataService.findDtoById(id)
-				.flatMap(metadata -> archive.retrieve(metadata)
+				.flatMap(metadata -> archiveFacade.download(new StorageReference(metadata.fileLocation()))
 						.map(archivedFile -> openDownload(metadata, archivedFile, range, ifRange)))
 				.defaultIfEmpty(ResponseEntity.notFound().build());
+	}
+
+	@DeleteMapping("/{id}")
+	public Mono<ResponseEntity<Void>> delete(@PathVariable UUID id) {
+		return metadataService.findDtoById(id)
+				.flatMap(metadata -> archiveFacade.delete(new StorageReference(metadata.fileLocation()))
+						.then(metadataService.deleteById(id))
+						.thenReturn(ResponseEntity.noContent().<Void>build()))
+				.defaultIfEmpty(ResponseEntity.notFound().<Void>build());
 	}
 
 	private ResponseEntity<Flux<DataBuffer>> openDownload(
@@ -147,25 +161,33 @@ public class FileController {
 		return new Range(start, end);
 	}
 
-	@PostMapping("/transfers")
-	public Mono<ResponseEntity<TransferStatus>> createTransfer(@RequestBody ResumableUploadRequest request) {
-		return Mono.fromCallable(() -> transfers.create(request))
-				.subscribeOn(Schedulers.boundedElastic())
-				.map(status -> ResponseEntity.status(HttpStatus.CREATED)
-						.location(java.net.URI.create("/files/transfers/" + status.transferId()))
-						.header("Upload-Offset", Long.toString(status.offset()))
-						.header("Upload-Length", Long.toString(status.length()))
-						.body(status));
+	@PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+	public Mono<ResponseEntity<UploadResult>> upload(
+			@RequestBody ResumableUploadRequest request) {
+		if (request.description() == null || request.description().isBlank()) {
+			return Mono.error(new org.springframework.web.server.ResponseStatusException(
+					HttpStatus.BAD_REQUEST, "Upload description is required"));
+		}
+		UploadRequest upload = new UploadRequest(
+				request.filename(), request.size(), request.sha256(), request.description(),
+				request.fileType(), request.tags(), null);
+		return archiveFacade.upload(upload)
+				.flatMap(result -> {
+					if (!(result instanceof UploadResult.InProgress inProgress)) {
+						return Mono.error(new org.springframework.web.server.ResponseStatusException(
+								HttpStatus.BAD_REQUEST, "Buffered uploads require file content"));
+					}
+					return inProgressResponse(inProgress, request.filename(), request.description(),
+							request.fileType(), request.tags(), HttpStatus.CREATED);
+				});
 	}
 
 	@RequestMapping(value = "/transfers/{id}", method = {RequestMethod.GET, RequestMethod.HEAD})
-	public Mono<ResponseEntity<TransferStatus>> transferStatus(@PathVariable UUID id) {
-		return Mono.fromCallable(() -> transfers.status(id))
-				.subscribeOn(Schedulers.boundedElastic())
+	public Mono<ResponseEntity<UploadStatus>> transferStatus(@PathVariable UUID id) {
+		return archiveFacade.getStatus(id)
 				.map(status -> ResponseEntity.ok()
 						.header("Upload-Offset", Long.toString(status.offset()))
 						.header("Upload-Length", Long.toString(status.length()))
-						.header("Upload-Expires", status.expiresAt().toString())
 						.body(status));
 	}
 
@@ -177,63 +199,24 @@ public class FileController {
 			return Mono.error(new org.springframework.web.server.ResponseStatusException(
 					HttpStatus.BAD_REQUEST, "Content-Range must use bytes start-end/total"));
 		}
-		return Mono.fromCallable(() -> transfers.append(id, Long.parseLong(matcher.group(1)),
-						Long.parseLong(matcher.group(2)), Long.parseLong(matcher.group(3)), chunk))
+		return archiveFacade.appendChunk(id, new ChunkRequest(
+						Long.parseLong(matcher.group(1)), Long.parseLong(matcher.group(2)),
+						Long.parseLong(matcher.group(3)), chunk))
 				.onErrorMap(NumberFormatException.class, error -> new org.springframework.web.server.ResponseStatusException(
 						HttpStatus.BAD_REQUEST, "Content-Range values exceed the supported size", error))
-				.subscribeOn(Schedulers.boundedElastic())
 				.map(status -> ResponseEntity.noContent()
 						.header("Upload-Offset", Long.toString(status.offset())).build());
 	}
 
 	@PostMapping("/transfers/{id}/complete")
-	public Mono<ResponseEntity<TransferCompletion>> completeTransfer(@PathVariable UUID id) {
-		return Mono.fromCallable(() -> transfers.complete(id))
-				.subscribeOn(Schedulers.boundedElastic())
-				.flatMap(upload -> {
-					String storageKey = id.toString();
-					TransferCompletion body = new TransferCompletion(id, id, upload.sha256());
-					if (upload.completedStorageKey() != null) {
-						return Mono.just(ResponseEntity.ok(body));
-					}
-					if (!transfers.beginFinalization(id)) {
-						return Mono.error(new org.springframework.web.server.ResponseStatusException(
-								HttpStatus.CONFLICT, "Transfer is already being completed"));
-					}
-					MetadataDto metadata = new MetadataDto(id, upload.filename(), upload.description(), storageKey,
-					                                       Instant.now(), upload.filetype(), upload.tags());
-					Mono<Metadata> persisted = metadataService.findById(id)
-							.flatMap(existing -> {
-								if (!existing.getFileLocation().equals(storageKey)) {
-									return Mono.error(new org.springframework.web.server.ResponseStatusException(
-											HttpStatus.CONFLICT, "Transfer ID is already in use"));
-								}
-								return archive.store(upload.path(), upload.filename(), storageKey).thenReturn(existing);
-							})
-							.switchIfEmpty(Mono.defer(() -> storeCompletedUpload(upload, metadata, storageKey)))
-							.switchIfEmpty(Mono.error(new IllegalStateException("Metadata creation returned no result")));
-					return persisted
-							.flatMap(ignored -> Mono.fromRunnable(() -> transfers.markCompleted(id, storageKey))
-									.subscribeOn(Schedulers.boundedElastic()))
-							.thenReturn(ResponseEntity.ok(body))
-							.doFinally(ignored -> transfers.endFinalization(id));
-				});
-	}
-
-	private Mono<Metadata> storeCompletedUpload(
-			ResumableTransferService.Upload upload, MetadataDto metadata, String storageKey) {
-		return archive.store(upload.path(), upload.filename(), storageKey)
-				.then(metadataService.create(metadata).onErrorResume(error -> archive.delete(storageKey)
-						.onErrorResume(cleanup -> {
-							error.addSuppressed(cleanup);
-							return Mono.empty();
-						}).then(Mono.error(error))));
+	public Mono<ResponseEntity<StoredFile>> completeUpload(@PathVariable UUID id) {
+		return archiveFacade.complete(id).map(ResponseEntity::ok);
 	}
 
 	@DeleteMapping("/transfers/{id}")
 	public Mono<ResponseEntity<Void>> deleteTransfer(@PathVariable UUID id) {
-		return Mono.fromRunnable(() -> transfers.delete(id))
-				.subscribeOn(Schedulers.boundedElastic())
+		return archiveFacade.cancel(id)
+				.then(metadataService.deleteById(id))
 				.thenReturn(ResponseEntity.noContent().build());
 	}
 
@@ -244,48 +227,106 @@ public class FileController {
 	}
 
 	@PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-	public Mono<ResponseEntity<String>> upload(
+	public Mono<ResponseEntity<UploadResult>> upload(
 			@RequestPart("file") FilePart file,
 			@RequestPart("metadata") UploadMetadataRequest metadata
 	                                          ) {
 
 		return Mono.defer(() -> {
+			if (metadata.description() == null || metadata.description().isBlank()) {
+				return Mono.error(new org.springframework.web.server.ResponseStatusException(
+						HttpStatus.BAD_REQUEST, "Upload description is required"));
+			}
 			try {
 				FileType.parse(metadata.fileType());
 			} catch (IllegalArgumentException ex) {
 				return Mono.error(new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage(), ex));
 			}
-			return archive.store(file)
-				.flatMap(storageKey -> Mono.defer(() -> persistUpload(file, metadata, storageKey))
-						.onErrorResume(ex -> deleteArchive(storageKey)
-								.onErrorResume(cleanup -> {
-									ex.addSuppressed(cleanup);
-									return Mono.empty();
-								})
-								.then(Mono.error(ex))))
-				.map(storageKey -> ResponseEntity.status(HttpStatus.CREATED).body(storageKey));
+			long size = metadata.size() == null ? file.headers().getContentLength() : metadata.size();
+			if (size < 0) {
+				return Mono.error(new org.springframework.web.server.ResponseStatusException(
+						HttpStatus.BAD_REQUEST, "Upload size must be provided"));
+			}
+			UploadRequest request = new UploadRequest(
+					file.filename(), size, metadata.checksum(), metadata.description(),
+					metadata.fileType(), metadata.tags(), fileContent(file));
+			return archiveFacade.upload(request)
+					.flatMap(result -> {
+						if (result instanceof UploadResult.Completed completed) {
+							StoredFile stored = completed.storedFile();
+							return persistUpload(file, metadata, stored)
+									.thenReturn(ResponseEntity.status(HttpStatus.CREATED).body(result))
+									.onErrorResume(error -> deleteArchive(stored.reference())
+											.onErrorResume(cleanup -> {
+												error.addSuppressed(cleanup);
+												return Mono.empty();
+											})
+											.then(Mono.error(error)));
+						}
+						UploadResult.InProgress inProgress = (UploadResult.InProgress) result;
+						return inProgressResponse(inProgress, file.filename(), metadata.description(),
+								metadata.fileType(), metadata.tags(), HttpStatus.ACCEPTED);
+					});
 		})
 				.cache();
 	}
 
-	private Mono<String> persistUpload(FilePart file, UploadMetadataRequest metadata, String storageKey) {
-		MetadataDto replacement = new MetadataDto(file.filename(), metadata.description(), storageKey, metadata.fileType(), metadata.tags());
+	private Mono<ResponseEntity<UploadResult>> inProgressResponse(
+			UploadResult.InProgress inProgress,
+			String filename,
+			String description,
+			String fileType,
+			Set<String> tags,
+			HttpStatus status) {
+		MetadataDto transferMetadata = new MetadataDto(
+				inProgress.transferId(), filename, description, inProgress.transferId().toString(),
+				Instant.now(), fileType, tags);
+		ResponseEntity<UploadResult> response = ResponseEntity.status(status)
+				.location(java.net.URI.create("/files/transfers/" + inProgress.transferId()))
+				.header("Upload-Offset", Long.toString(inProgress.offset()))
+				.header("Upload-Length", Long.toString(inProgress.length()))
+				.body(inProgress);
+		return metadataService.create(transferMetadata)
+				.thenReturn(response)
+				.onErrorResume(error -> archiveFacade.cancel(inProgress.transferId())
+						.onErrorResume(cleanup -> {
+							error.addSuppressed(cleanup);
+							return Mono.empty();
+						})
+						.then(Mono.error(error)));
+	}
+
+	private Mono<Metadata> persistUpload(FilePart file, UploadMetadataRequest metadata, StoredFile stored) {
+		MetadataDto replacement = new MetadataDto(
+				file.filename(), metadata.description(), stored.reference().id(), metadata.fileType(), metadata.tags());
 		Mono<Metadata> existing = metadata.uuid() == null
 				? Mono.empty() : metadataService.findById(metadata.uuid());
 		return existing.flatMap(old -> {
 			String oldStorageKey = old.getFileLocation();
 			return metadataService.update(old, replacement)
-					.flatMap(updated -> deleteArchive(oldStorageKey)
+					.flatMap(updated -> deleteArchive(new StorageReference(oldStorageKey))
 							.onErrorResume(ex -> {
 								log.warn("Failed to delete archive for {}", oldStorageKey, ex);
 								return Mono.empty();
 							})
-							.thenReturn(storageKey));
-		}).switchIfEmpty(Mono.defer(() -> metadataService.create(replacement).thenReturn(storageKey)));
+							.thenReturn(updated));
+		}).switchIfEmpty(Mono.defer(() -> metadataService.create(replacement)));
 	}
 
-	private Mono<Void> deleteArchive(String storageKey) {
-		return archive.delete(storageKey);
+	private Mono<Void> deleteArchive(StorageReference reference) {
+		return archiveFacade.delete(reference);
+	}
+
+	private org.reactivestreams.Publisher<ByteBuffer> fileContent(FilePart file) {
+		return file.content().map(buffer -> {
+			try {
+				byte[] content = new byte[buffer.readableByteCount()];
+				buffer.read(content);
+				return ByteBuffer.wrap(content);
+			} finally {
+				DataBufferUtils.release(buffer);
+			}
+		});
 	}
 
 

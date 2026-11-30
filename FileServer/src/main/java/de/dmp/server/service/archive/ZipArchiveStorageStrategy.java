@@ -2,6 +2,8 @@ package de.dmp.server.service.archive;
 
 import org.springframework.core.io.InputStreamResource;
 
+import de.dmp.server.service.archive.response.ArchivedFile;
+
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;

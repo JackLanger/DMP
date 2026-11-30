@@ -1,4 +1,4 @@
-package de.dmp.server.controller;
+package de.dmp.server.service.transfer;
 
 import java.time.Instant;
 import java.util.UUID;
