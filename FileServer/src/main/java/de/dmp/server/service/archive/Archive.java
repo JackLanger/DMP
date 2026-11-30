@@ -1,24 +1,29 @@
 package de.dmp.server.service.archive;
 
-import de.dmp.server.service.archive.response.ArchivedFile;
+import java.util.UUID;
+import de.dmp.server.service.archive.request.UploadRequest;
+import de.dmp.server.service.archive.request.ChunkRequest;
+import de.dmp.server.service.archive.response.UploadResult;
+import de.dmp.server.service.archive.response.UploadStatus;
 import de.dmp.server.service.archive.response.StoredFile;
+import de.dmp.server.service.archive.response.ArchivedFile;
 import de.dmp.server.service.archive.response.StorageReference;
-
-import org.reactivestreams.Publisher;
 import reactor.core.publisher.Mono;
 
-import java.nio.file.Path;
+public interface Archive {
 
-public interface Archive extends AutoCloseable {
+    Mono<UploadResult> upload(UploadRequest request);
 
-	Path getUploadDir();
+    Mono<UploadStatus> getStatus(UUID id);
 
-	Mono<StoredFile> store(Publisher<java.nio.ByteBuffer> content, String filename);
+    Mono<UploadStatus> appendChunk(UUID id, ChunkRequest request);
 
-	Mono<StoredFile> store(Path source, String filename, StorageReference reference);
+    Mono<StoredFile> complete(UUID id);
 
-	Mono<Void> delete(StorageReference reference);
+    Mono<ArchivedFile> download(StorageReference reference);
 
-	Mono<ArchivedFile> retrieve(StorageReference reference);
+    Mono<Void> delete(StorageReference reference);
+
+    Mono<Void> cancel(UUID id);
 
 }

@@ -1,6 +1,5 @@
-package de.dmp.server.service.archive.ops;
+package de.dmp.server.service.archive;
 
-import de.dmp.server.service.archive.ArchiveStorageStrategy;
 import de.dmp.server.service.archive.response.ArchivedFile;
 import de.dmp.server.service.archive.response.StoredFile;
 import de.dmp.server.service.archive.response.StorageReference;

@@ -5,7 +5,7 @@ import de.dmp.server.data.FileType;
 import de.dmp.server.data.dto.MetadataDto;
 import de.dmp.server.data.Metadata;
 import de.dmp.server.service.ReactiveMetadataService;
-import de.dmp.server.service.archive.ArchiveFacade;
+import de.dmp.server.service.archive.Archive;
 import de.dmp.server.service.archive.request.ChunkRequest;
 import de.dmp.server.service.archive.request.UploadRequest;
 import de.dmp.server.service.archive.response.ArchivedFile;
@@ -45,13 +45,13 @@ import java.util.regex.Pattern;
 @RestControllerAdvice
 public class FileController {
 
-	private final ArchiveFacade archiveFacade;
+	private final Archive archive;
 	private final ReactiveMetadataService metadataService;
 
 	@Autowired
-	public FileController(ArchiveFacade archiveFacade, ReactiveMetadataService metadataService) {
+	public FileController(Archive archive, ReactiveMetadataService metadataService) {
 		this.metadataService = metadataService;
-		this.archiveFacade = archiveFacade;
+		this.archive = archive;
 	}
 
 	@GetMapping("/all")
@@ -79,7 +79,7 @@ public class FileController {
 			@RequestHeader(value = HttpHeaders.IF_RANGE, required = false) String ifRange) {
 
 		return metadataService.findDtoById(id)
-				.flatMap(metadata -> archiveFacade.download(new StorageReference(metadata.fileLocation()))
+				.flatMap(metadata -> archive.download(new StorageReference(metadata.fileLocation()))
 						.map(archivedFile -> openDownload(metadata, archivedFile, range, ifRange)))
 				.defaultIfEmpty(ResponseEntity.notFound().build());
 	}
@@ -87,7 +87,7 @@ public class FileController {
 	@DeleteMapping("/{id}")
 	public Mono<ResponseEntity<Void>> delete(@PathVariable UUID id) {
 		return metadataService.findDtoById(id)
-				.flatMap(metadata -> archiveFacade.delete(new StorageReference(metadata.fileLocation()))
+				.flatMap(metadata -> archive.delete(new StorageReference(metadata.fileLocation()))
 						.then(metadataService.deleteById(id))
 						.thenReturn(ResponseEntity.noContent().<Void>build()))
 				.defaultIfEmpty(ResponseEntity.notFound().<Void>build());
@@ -171,7 +171,7 @@ public class FileController {
 		UploadRequest upload = new UploadRequest(
 				request.filename(), request.size(), request.sha256(), request.description(),
 				request.fileType(), request.tags(), null);
-		return archiveFacade.upload(upload)
+		return archive.upload(upload)
 				.flatMap(result -> {
 					if (!(result instanceof UploadResult.InProgress inProgress)) {
 						return Mono.error(new org.springframework.web.server.ResponseStatusException(
@@ -184,7 +184,7 @@ public class FileController {
 
 	@RequestMapping(value = "/transfers/{id}", method = {RequestMethod.GET, RequestMethod.HEAD})
 	public Mono<ResponseEntity<UploadStatus>> transferStatus(@PathVariable UUID id) {
-		return archiveFacade.getStatus(id)
+		return archive.getStatus(id)
 				.map(status -> ResponseEntity.ok()
 						.header("Upload-Offset", Long.toString(status.offset()))
 						.header("Upload-Length", Long.toString(status.length()))
@@ -199,7 +199,7 @@ public class FileController {
 			return Mono.error(new org.springframework.web.server.ResponseStatusException(
 					HttpStatus.BAD_REQUEST, "Content-Range must use bytes start-end/total"));
 		}
-		return archiveFacade.appendChunk(id, new ChunkRequest(
+		return archive.appendChunk(id, new ChunkRequest(
 						Long.parseLong(matcher.group(1)), Long.parseLong(matcher.group(2)),
 						Long.parseLong(matcher.group(3)), chunk))
 				.onErrorMap(NumberFormatException.class, error -> new org.springframework.web.server.ResponseStatusException(
@@ -210,12 +210,12 @@ public class FileController {
 
 	@PostMapping("/transfers/{id}/complete")
 	public Mono<ResponseEntity<StoredFile>> completeUpload(@PathVariable UUID id) {
-		return archiveFacade.complete(id).map(ResponseEntity::ok);
+		return archive.complete(id).map(ResponseEntity::ok);
 	}
 
 	@DeleteMapping("/transfers/{id}")
 	public Mono<ResponseEntity<Void>> deleteTransfer(@PathVariable UUID id) {
-		return archiveFacade.cancel(id)
+		return archive.cancel(id)
 				.then(metadataService.deleteById(id))
 				.thenReturn(ResponseEntity.noContent().build());
 	}
@@ -250,7 +250,7 @@ public class FileController {
 			UploadRequest request = new UploadRequest(
 					file.filename(), size, metadata.checksum(), metadata.description(),
 					metadata.fileType(), metadata.tags(), fileContent(file));
-			return archiveFacade.upload(request)
+			return archive.upload(request)
 					.flatMap(result -> {
 						if (result instanceof UploadResult.Completed completed) {
 							StoredFile stored = completed.storedFile();
@@ -288,7 +288,7 @@ public class FileController {
 				.body(inProgress);
 		return metadataService.create(transferMetadata)
 				.thenReturn(response)
-				.onErrorResume(error -> archiveFacade.cancel(inProgress.transferId())
+				.onErrorResume(error -> archive.cancel(inProgress.transferId())
 						.onErrorResume(cleanup -> {
 							error.addSuppressed(cleanup);
 							return Mono.empty();
@@ -314,7 +314,7 @@ public class FileController {
 	}
 
 	private Mono<Void> deleteArchive(StorageReference reference) {
-		return archiveFacade.delete(reference);
+		return archive.delete(reference);
 	}
 
 	private org.reactivestreams.Publisher<ByteBuffer> fileContent(FilePart file) {

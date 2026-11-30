@@ -1,8 +1,8 @@
-package de.dmp.server.service.transfer;
+package de.dmp.server.service.archive;
 
 import java.util.Set;
 
-public record TransferRequest(
+record TransferRequest(
 		String filename,
 		long size,
 		String checksum,

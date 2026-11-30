@@ -1,4 +1,4 @@
-package de.dmp.server.service.transfer;
+package de.dmp.server.service.archive;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

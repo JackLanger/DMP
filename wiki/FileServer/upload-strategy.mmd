@@ -1,8 +1,8 @@
 
 flowchart TD
-    A["POST /files"] --> B["ArchiveFacade.upload()"]
+    A["POST /files"] --> B["Archive.upload()"]
     B --> C{"size <= bufferSize"}
-    C -->|Yes| D["Archive.store()"]
+    C -->|Yes| D["ArchiveStorage.store() (internal)"]
     D --> E["Completed UploadResult"]
     C -->|No| F["ResumableTransferService.create()"]
     F --> G["UploadResult with transferId"]

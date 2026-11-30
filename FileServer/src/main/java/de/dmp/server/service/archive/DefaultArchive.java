@@ -7,41 +7,26 @@ import de.dmp.server.service.archive.response.StoredFile;
 import de.dmp.server.service.archive.response.StorageReference;
 import de.dmp.server.service.archive.response.UploadResult;
 import de.dmp.server.service.archive.response.UploadStatus;
-import de.dmp.server.service.transfer.ResumableTransferService;
-import de.dmp.server.service.transfer.TransferRequest;
-import de.dmp.server.service.transfer.TransferStatus;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
-import org.springframework.util.unit.DataSize;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import org.springframework.scheduling.annotation.Scheduled;
 
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
-@Service
-public class DefaultArchiveFacade implements ArchiveFacade {
+final class DefaultArchive implements Archive {
 
 	private final long bufferSize;
-	private final Archive archive;
+	private final ArchiveStorage archive;
 	private final ResumableTransferService transfers;
 
-	@Autowired
-	public DefaultArchiveFacade(
-			Archive archive,
-			ResumableTransferService transfers,
-			@Value("${archive.buffer-size:10MB}") DataSize bufferSize) {
-		this(archive, transfers, bufferSize.toBytes());
-	}
-
-	public DefaultArchiveFacade(Archive archive, ResumableTransferService transfers, long bufferSize) {
+	DefaultArchive(ArchiveStorage archive, ResumableTransferService transfers, long bufferSize) {
 		if (bufferSize < 0) throw new IllegalArgumentException("Archive buffer size cannot be negative");
 		this.archive = archive;
 		this.transfers = transfers;
@@ -179,5 +164,10 @@ public class DefaultArchiveFacade implements ArchiveFacade {
 
 	private UploadStatus toUploadStatus(TransferStatus status) {
 		return new UploadStatus(status.transferId(), status.offset(), status.length(), status.completed());
+	}
+
+	@Scheduled(fixedDelayString = "${archive.transfers.cleanup-interval:3600000}")
+	void cleanupExpiredTransfers() {
+		transfers.cleanupExpired();
 	}
 }

@@ -1,7 +1,6 @@
-package de.dmp.server.service.archive.ops;
+package de.dmp.server.service.archive;
 
 import com.github.f4b6a3.ulid.UlidCreator;
-import de.dmp.server.service.archive.ArchiveContext;
 import de.dmp.server.service.archive.response.StoredFile;
 import de.dmp.server.service.archive.response.StorageReference;
 import lombok.extern.slf4j.Slf4j;
@@ -18,7 +17,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 
 @Slf4j
-public record StoreOperation(Publisher<ByteBuffer> content, String filename) implements ArchiveOperation<StoredFile> {
+record StoreOperation(Publisher<ByteBuffer> content, String filename) implements ArchiveOperation<StoredFile> {
 
 	@Override
 	public Mono<StoredFile> execute(ArchiveContext context, Scheduler scheduler) {

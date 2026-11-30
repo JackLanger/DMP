@@ -1,6 +1,5 @@
-package de.dmp.server.service.archive.ops;
+package de.dmp.server.service.archive;
 
-import de.dmp.server.service.archive.ArchiveContext;
 import de.dmp.server.service.archive.response.StoredFile;
 import de.dmp.server.service.archive.response.StorageReference;
 import reactor.core.publisher.Mono;
@@ -12,7 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 
-public record StorePathOperation(Path source, String filename, StorageReference reference) implements ArchiveOperation<StoredFile> {
+record StorePathOperation(Path source, String filename, StorageReference reference) implements ArchiveOperation<StoredFile> {
 
     @Override
     public Mono<StoredFile> execute(ArchiveContext context, Scheduler scheduler) {

@@ -18,7 +18,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
-public final class ZipArchiveStorageStrategy implements ArchiveStorageStrategy {
+final class ZipArchiveStorageStrategy implements ArchiveStorageStrategy {
 
 	@Override
 	public String extension() {

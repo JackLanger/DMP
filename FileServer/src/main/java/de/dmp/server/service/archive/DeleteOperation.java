@@ -1,13 +1,12 @@
-package de.dmp.server.service.archive.ops;
+package de.dmp.server.service.archive;
 
-import de.dmp.server.service.archive.ArchiveContext;
 import de.dmp.server.service.archive.response.StorageReference;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
 import java.nio.file.Files;
 
-public record DeleteOperation(StorageReference reference) implements ArchiveOperation<Void> {
+record DeleteOperation(StorageReference reference) implements ArchiveOperation<Void> {
 
 	@Override
 	public Mono<Void> execute(ArchiveContext context, Scheduler scheduler) {

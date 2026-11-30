@@ -1,6 +1,5 @@
-package de.dmp.server.service.archive.ops;
+package de.dmp.server.service.archive;
 
-import de.dmp.server.service.archive.ArchiveContext;
 import de.dmp.server.service.archive.response.ArchivedFile;
 import de.dmp.server.service.archive.response.StorageReference;
 import lombok.extern.slf4j.Slf4j;
@@ -11,7 +10,7 @@ import java.io.IOException;
 import java.util.Optional;
 
 @Slf4j
-public record RetrieveOperation(StorageReference reference) implements ArchiveOperation<ArchivedFile> {
+record RetrieveOperation(StorageReference reference) implements ArchiveOperation<ArchivedFile> {
 
 	@Override
 	public Mono<ArchivedFile> execute(ArchiveContext context, Scheduler scheduler) {

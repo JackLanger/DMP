@@ -1,13 +1,5 @@
-package de.dmp.server.service;
+package de.dmp.server.service.archive;
 
-import de.dmp.server.service.archive.ArchiveService;
-import de.dmp.server.service.archive.ArchiveContext;
-import de.dmp.server.service.archive.ArchiveStorageStrategy;
-import de.dmp.server.service.archive.ZipArchiveStorageStrategy;
-import de.dmp.server.service.archive.ops.ArchiveOperation;
-import de.dmp.server.service.archive.ops.DeleteOperation;
-import de.dmp.server.service.archive.ops.RetrieveOperation;
-import de.dmp.server.service.archive.ops.StoreOperation;
 import de.dmp.server.service.archive.response.ArchivedFile;
 import de.dmp.server.service.archive.response.StorageReference;
 
@@ -29,29 +21,22 @@ import java.time.Duration;
 import java.util.Set;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
-class ArchiveServiceTest {
+class ArchiveStorageTest {
 
 	@TempDir
 	Path uploadDir;
-	private ArchiveService archive;
+	private FileSystemArchiveStorage archive;
 
 	@BeforeEach
 	void setUp() throws IOException {
 
-		archive = new ArchiveService(uploadDir);
+		archive = new FileSystemArchiveStorage(uploadDir);
 	}
 
 	@AfterEach
@@ -135,7 +120,7 @@ class ArchiveServiceTest {
 					return Optional.of(new ArchivedFile(new org.springframework.core.io.FileSystemResource(stored), Files.size(stored)));
 				}
 			};
-			try (var service = new ArchiveService(uploadDir, 1, List.of(raw, new ZipArchiveStorageStrategy()))) {
+			try (var service = new FileSystemArchiveStorage(uploadDir, 1, List.of(raw, new ZipArchiveStorageStrategy()))) {
 				byte[] contents = "raw data".getBytes();
 				String multipartKey = service.store(content(contents), "file.raw").block(Duration.ofSeconds(5))
 						.reference().id();
@@ -342,31 +327,7 @@ class ArchiveServiceTest {
 
 	@Test
 	void rejectsInvalidWorkerCount() {
-		assertThrows(IllegalArgumentException.class, () -> new ArchiveService(uploadDir, 0));
-	}
-
-	@Test
-	void operationsShareTheReactiveContract() throws Exception {
-		var context = ArchiveContext.create(uploadDir);
-		var scheduler = Schedulers.newBoundedElastic(1, 10, "archive-test");
-		try {
-			ArchiveOperation<de.dmp.server.service.archive.response.StoredFile> store =
-					new StoreOperation(content("content".getBytes()), "file.txt");
-			var stored = store.execute(context, scheduler).block(Duration.ofSeconds(5));
-			assertNotNull(stored);
-			ArchiveOperation<ArchivedFile> retrieve = new RetrieveOperation(
-					stored.reference());
-			ArchivedFile result = retrieve.execute(context, scheduler).block(Duration.ofSeconds(5));
-			assertNotNull(result);
-			try (var input = result.content().getInputStream()) {
-				assertArrayEquals("content".getBytes(), input.readAllBytes());
-			}
-			ArchiveOperation<Void> delete = new DeleteOperation(stored.reference());
-			delete.execute(context, scheduler).block(Duration.ofSeconds(5));
-			assertNull(retrieve.execute(context, scheduler).block(Duration.ofSeconds(5)));
-		} finally {
-			scheduler.dispose();
-		}
+		assertThrows(IllegalArgumentException.class, () -> new FileSystemArchiveStorage(uploadDir, 0));
 	}
 
 }

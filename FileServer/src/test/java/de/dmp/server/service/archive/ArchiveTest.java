@@ -1,13 +1,9 @@
-package de.dmp.server.service;
+package de.dmp.server.service.archive;
 
-import de.dmp.server.service.archive.ArchiveService;
-import de.dmp.server.service.archive.DefaultArchiveFacade;
 import de.dmp.server.service.archive.request.ChunkRequest;
 import de.dmp.server.service.archive.request.UploadRequest;
 import de.dmp.server.service.archive.response.StoredFile;
-import de.dmp.server.service.archive.response.StorageReference;
 import de.dmp.server.service.archive.response.UploadResult;
-import de.dmp.server.service.transfer.ResumableTransferService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,18 +19,18 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class ArchiveFacadeTest {
+class ArchiveTest {
 
 	@TempDir
 	Path uploadDir;
 
-	private ArchiveService archive;
-	private DefaultArchiveFacade facade;
+	private FileSystemArchiveStorage archive;
+	private DefaultArchive facade;
 
 	@BeforeEach
 	void setUp() throws Exception {
-		archive = new ArchiveService(uploadDir);
-		facade = new DefaultArchiveFacade(
+		archive = new FileSystemArchiveStorage(uploadDir);
+		facade = new DefaultArchive(
 				archive, new ResumableTransferService(uploadDir, Duration.ofHours(1)), 4);
 	}
 

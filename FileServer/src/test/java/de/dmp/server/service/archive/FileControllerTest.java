@@ -1,17 +1,14 @@
-package de.dmp.server.controller;
+package de.dmp.server.service.archive;
 
 
 import de.dmp.server.data.dto.MetadataDto;
 import de.dmp.server.data.Metadata;
 import de.dmp.server.service.ReactiveMetadataService;
-import de.dmp.server.service.archive.ArchiveFacade;
-import de.dmp.server.service.archive.DefaultArchiveFacade;
-import de.dmp.server.service.archive.ArchiveService;
-import de.dmp.server.service.archive.response.ArchivedFile;
+import de.dmp.server.controller.FileController;
+import de.dmp.server.controller.ResumableUploadRequest;
+import de.dmp.server.controller.UploadMetadataRequest;
 import de.dmp.server.service.archive.response.StoredFile;
-import de.dmp.server.service.archive.response.StorageReference;
 import de.dmp.server.service.archive.response.UploadResult;
-import de.dmp.server.service.transfer.ResumableTransferService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -60,7 +57,7 @@ class FileControllerTest {
 	private ReactiveMetadataService uploadMetadataService;
 
 	private FileController controller;
-	private ArchiveService archive;
+	private FileSystemArchiveStorage archive;
 	private ResumableTransferService transfers;
 
 
@@ -131,9 +128,9 @@ class FileControllerTest {
 		when(uploadMetadataService.findById(any(UUID.class))).thenReturn(Mono.empty());
 		when(uploadMetadataService.update(any(), any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
 		when(uploadMetadataService.deleteById(any(UUID.class))).thenReturn(Mono.empty());
-		archive = new ArchiveService(uploadDir);
+		archive = new FileSystemArchiveStorage(uploadDir);
 		transfers = new ResumableTransferService(uploadDir, Duration.ofHours(24));
-		controller = new FileController(new DefaultArchiveFacade(archive, transfers, 10 * 1024 * 1024L),
+		controller = new FileController(new DefaultArchive(archive, transfers, 10 * 1024 * 1024L),
 				uploadMetadataService);
 	}
 
@@ -236,7 +233,7 @@ class FileControllerTest {
 					return super.getInputStream();
 				}
 			};
-			var mockedArchive = mock(ArchiveFacade.class);
+			var mockedArchive = mock(Archive.class);
 			when(mockedArchive.download(any())).thenReturn(Mono.just(
 					new de.dmp.server.service.archive.response.ArchivedFile(content, content.contentLength())));
 			var reactiveController = new FileController(mockedArchive, uploadMetadataService);
@@ -412,7 +409,7 @@ class FileControllerTest {
 			String sha256 = java.util.HexFormat.of().formatHex(
 					java.security.MessageDigest.getInstance("SHA-256").digest(contents));
 			FileController transferController = new FileController(
-					new DefaultArchiveFacade(archive, transfers, 0), uploadMetadataService);
+					new DefaultArchive(archive, transfers, 0), uploadMetadataService);
 			WebTestClient client = WebTestClient.bindToController(transferController).build();
 			UploadResult.InProgress started = client.post().uri("/files")
 					.contentType(MediaType.APPLICATION_JSON)

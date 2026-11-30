@@ -1,10 +1,5 @@
 package de.dmp.server.service.archive;
 
-import de.dmp.server.service.archive.ops.ArchiveOperation;
-import de.dmp.server.service.archive.ops.DeleteOperation;
-import de.dmp.server.service.archive.ops.RetrieveOperation;
-import de.dmp.server.service.archive.ops.StoreOperation;
-import de.dmp.server.service.archive.ops.StorePathOperation;
 import de.dmp.server.service.archive.response.ArchivedFile;
 import de.dmp.server.service.archive.response.StoredFile;
 import de.dmp.server.service.archive.response.StorageReference;
@@ -18,22 +13,22 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 
-public class ArchiveService implements Archive {
+final class FileSystemArchiveStorage implements ArchiveStorage {
 
 	private static final int DEFAULT_WORKERS = 2;
 	private final ArchiveContext context;
 	private final Scheduler scheduler;
 
-	public ArchiveService(Path uploadDir) throws IOException {
+	FileSystemArchiveStorage(Path uploadDir) throws IOException {
 
 		this(uploadDir, DEFAULT_WORKERS);
 	}
 
-	public ArchiveService(Path uploadDir, int workers) throws IOException {
+	FileSystemArchiveStorage(Path uploadDir, int workers) throws IOException {
 		this(uploadDir, workers, List.of(new ZipArchiveStorageStrategy()));
 	}
 
-	public ArchiveService(Path uploadDir, int workers, List<ArchiveStorageStrategy> strategies) throws IOException {
+	FileSystemArchiveStorage(Path uploadDir, int workers, List<ArchiveStorageStrategy> strategies) throws IOException {
 		if (workers < 1) throw new IllegalArgumentException("Archive worker count must be positive");
 		this.context = ArchiveContext.create(uploadDir, strategies);
 		this.scheduler = Schedulers.newBoundedElastic(workers, 100000, "archive");

@@ -4,7 +4,7 @@ namespace FileServer {
 
 
 class FileController {
-    -ArchiveFacade archiveFacade
+    -Archive archive
     -ReactiveMetadataService metadataService
     +upload(UploadRequest) UploadResult
     +getUploadStatus(UUID) UploadStatus
@@ -14,7 +14,7 @@ class FileController {
     +delete(StorageReference) void
 }
 
-class ArchiveFacade {
+class Archive {
     <<interface>>
     +upload(UploadRequest) UploadResult
     +getStatus(UUID) UploadStatus
@@ -22,11 +22,13 @@ class ArchiveFacade {
     +complete(UUID) StoredFile
     +download(StorageReference) ArchivedFile
     +delete(StorageReference) void
+    +cancel(UUID) void
 }
 
-class DefaultArchiveFacade {
+class DefaultArchive {
+    <<internal>>
     -long bufferSize
-    -Archive archive
+    -ArchiveStorage storage
     -ResumableTransferService transfers
     +upload(UploadRequest) UploadResult
     +getStatus(UUID) UploadStatus
@@ -34,38 +36,72 @@ class DefaultArchiveFacade {
     +complete(UUID) StoredFile
     +download(StorageReference) ArchivedFile
     +delete(StorageReference) void
-    -selectStrategy(UploadRequest) UploadStrategy
+    +cancel(UUID) void
 }
 
-class UploadStrategy {
-    <<enumeration>>
-    BUFFERED
-    RESUMABLE
+class ArchiveStorage {
+    <<internal interface>>
+    +store(Publisher~ByteBuffer~, String) StoredFile
+    +store(Path, String, StorageReference) StoredFile
+    +retrieve(StorageReference) ArchivedFile
+    +delete(StorageReference) void
 }
 
-class Archive {
-    <<interface>>
-    +store(file) StoredFile
-    +retrieve(reference) ArchivedFile
-    +delete(reference) void
-}
-
-class ArchiveService {
+class FileSystemArchiveStorage {
+    <<internal>>
     -ArchiveContext context
     -Scheduler scheduler
-    +store(file) StoredFile
-    +retrieve(reference) ArchivedFile
-    +delete(reference) void
+    +store(Publisher~ByteBuffer~, String) StoredFile
+    +store(Path, String, StorageReference) StoredFile
+    +retrieve(StorageReference) ArchivedFile
+    +delete(StorageReference) void
+    +close() void
 }
 
 class ResumableTransferService {
+    <<internal>>
     -Path transferRoot
     -Duration expiry
-    +create(UploadRequest) UploadSession
-    +status(UUID) UploadStatus
-    +append(UUID, ChunkRequest) UploadStatus
-    +complete(UUID) StoredFile
+    +create(TransferRequest) TransferStatus
+    +status(UUID) TransferStatus
+    +append(UUID, ChunkRequest) TransferStatus
+    +complete(UUID) Upload
     +delete(UUID) void
+}
+
+class TransferRequest {
+    <<internal>>
+    +String filename
+    +long size
+    +String checksum
+    +String description
+    +String fileType
+    +Set~String~ tags
+}
+
+class TransferStatus {
+    <<internal>>
+    +UUID transferId
+    +long offset
+    +long length
+    +Instant expiresAt
+    +boolean completed
+}
+
+class Upload {
+    <<internal>>
+    +Path path
+    +String filename
+    +String sha256
+}
+
+class ArchiveStorageStrategy {
+    <<extension point>>
+    +extension() String
+    +supports(Path, String) boolean
+    +write(Path, String, OutputStream) void
+    +matches(Path, Path, String) boolean
+    +read(Path) Optional~ArchivedFile~
 }
 
 class UploadRequest {
@@ -76,16 +112,17 @@ class UploadRequest {
 }
 
 class UploadResult {
-    +boolean completed
-    +UUID transferId
-    +long offset
+    <<sealed interface>>
+}
+
+class Completed {
     +StoredFile storedFile
 }
 
-class UploadSession {
-    +UUID id
+class InProgress {
+    +UUID transferId
     +long offset
-    +Instant expiresAt
+    +long length
 }
 
 class UploadStatus {
@@ -122,14 +159,13 @@ class Tag
 
 }
 
-FileController --> ArchiveFacade
-ArchiveFacade <|.. DefaultArchiveFacade
-
-DefaultArchiveFacade --> Archive
-DefaultArchiveFacade --> ResumableTransferService
-DefaultArchiveFacade ..> UploadStrategy
-
-Archive <|.. ArchiveService
+FileController --> Archive
+Archive <|.. DefaultArchive
+DefaultArchive --> ArchiveStorage
+DefaultArchive --> ResumableTransferService
+ArchiveStorage <|.. FileSystemArchiveStorage
+FileSystemArchiveStorage --> ArchiveContext
+ArchiveContext --> ArchiveStorageStrategy
 
 FileController --> ReactiveMetadataService
 ReactiveMetadataService --> SqliteMetadataRepository
@@ -139,10 +175,13 @@ MetadataMapper ..> MetadataDto
 MetadataMapper ..> MetadataVO
 Metadata "1" o-- "*" Tag
 
-DefaultArchiveFacade ..> UploadRequest
-DefaultArchiveFacade ..> UploadResult
-DefaultArchiveFacade ..> UploadStatus
-DefaultArchiveFacade ..> UploadSession
-DefaultArchiveFacade ..> ChunkRequest
-DefaultArchiveFacade ..> StoredFile
-DefaultArchiveFacade ..> StorageReference
+DefaultArchive ..> UploadRequest
+DefaultArchive ..> UploadResult
+DefaultArchive ..> UploadStatus
+DefaultArchive ..> TransferRequest
+DefaultArchive ..> TransferStatus
+DefaultArchive ..> ChunkRequest
+DefaultArchive ..> StoredFile
+DefaultArchive ..> StorageReference
+UploadResult <|.. Completed
+UploadResult <|.. InProgress
