@@ -2,14 +2,13 @@ name: Tests
 
 on:
   pull_request:
-    branches:
-      - development
   push:
     branches:
+      - main
       - development
+      - staging
+      - release
   merge_group:
-    branches:
-      - development
 
 permissions:
   contents: read
@@ -56,7 +55,20 @@ jobs:
           distribution: temurin
           java-version: '26'
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew test
+      - run: ./gradlew build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fileserver-jar
+          path: FileServer/build/libs/FileServer-*.jar
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fileserver-test-reports
+          path: |
+            FileServer/build/reports/tests
+            FileServer/build/test-results
+          if-no-files-found: ignore
 
   portal:
     name: Portal checks

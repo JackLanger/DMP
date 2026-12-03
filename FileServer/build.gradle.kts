@@ -8,6 +8,7 @@ plugins {
     alias(libs.plugins.dgs.codegen)
     alias(libs.plugins.protobuf)
     alias(libs.plugins.asciidoctor)
+    alias(libs.plugins.spotless)
 
     kotlin("plugin.lombok") version "2.4.21"
     kotlin("kapt") version "2.4.21"
@@ -85,6 +86,19 @@ tasks.generateJava {
     schemaPaths.add("${projectDir}/src/main/resources/graphql-client")
     packageName = "de.dmp.server.codegen"
     generateClient = true
+}
+
+// Advisory only: run ./gradlew spotlessCheck or spotlessApply manually; Qodana is the gate
+spotless {
+    isEnforceCheck = false
+    java {
+        target("src/**/*.java")
+        googleJavaFormat("1.35.0")
+    }
+    kotlin {
+        target("src/**/*.kt")
+        ktfmt()
+    }
 }
 
 tasks.withType<Test> {
