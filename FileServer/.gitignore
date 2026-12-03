@@ -42,4 +42,4 @@ out/
 
 ### Kotlin ###
 .kotlin
-data/
+/data/
