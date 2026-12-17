@@ -11,6 +11,16 @@ available instance:
 [{"serviceId": "llm", "tasks": ["text.generate"], "uiUrl": "https://llm.example/ui", "instances": 2}]
 ```
 
+New services can also advertise `capabilities`, for example:
+
+```json
+[{"serviceId":"greeting","tasks":[],"instances":1,"capabilities":[{"name":"example.greeting","view":{"version":1,"kind":"link","url":"https://greeting.example/ui"}}]}]
+```
+
+The directory unions the exact descriptors from available instances, removing
+duplicates but retaining distinct views for the same name. It does not expose
+instance endpoints or interpret capability semantics. See the
+[capability contract](../cocaine/README.md#capability-and-view-contract).
 `uiUrl` is omitted when no available instance advertises a valid http(s) UI URL.
 Services appear and disappear as they start, stop or miss heartbeats; no
 configuration change is needed.

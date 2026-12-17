@@ -1,4 +1,16 @@
-# React + TypeScript + Vite
+# Portal
+
+The home page fetches `/v1/services` from ServiceDirectory and exposes supported
+capability views as links in a separate tab. Serve Portal and the authenticated
+directory behind the same origin, routing `/v1/services` to ServiceDirectory.
+Alternatively set `VITE_SERVICE_DIRECTORY_URL` at build time to the directory's
+origin or base path; a cross-origin deployment must configure its gateway for
+credentialed CORS from the Portal origin. ServiceDirectory itself does not
+authenticate requests and must remain behind an authenticated gateway.
+The view's service is responsible for its own authentication. See the
+[capability contract](../cocaine/README.md#capability-and-view-contract).
+The packaged Electron app loads from `file:` and therefore requires a configured
+directory URL and gateway CORS policy; view links open in the system browser.
 
 This template provides a minimal setup to get React working in Vite with HMR.
 

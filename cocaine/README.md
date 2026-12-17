@@ -39,6 +39,52 @@ inst, err := registry.Resolve("text.generate")
 // call inst.Endpoint over gRPC/HTTP; on failure, Resolve again
 ```
 
+## Capability and view contract
+
+The additive `dmp.discovery.v1` heartbeat field `capabilities` contains
+descriptors with a stable, namespaced `name` (for example,
+`example.greeting`) and a `view`. Names are case-sensitive discovery tags;
+they do not describe an invocation protocol. Services own their API,
+authorization, request handling and UI. Cocaine transports metadata and
+`Registry.ByCapability(name)` returns available candidate instances, including
+their descriptors and service-to-service endpoint; consumers choose and call
+providers using the capability's own API. Neither Cocaine nor Portal invokes
+capabilities. Legacy `available_tasks`, `ui_url`, `ByTask`, and `Resolve`
+remain independent and unchanged.
+
+View version 1 has `version: 1`, `kind: "link"` and an absolute HTTP(S) `url`
+without embedded credentials. Portal opens this URL in a separate tab; it does
+not load scripts into the Portal origin or interpret capability-specific UI.
+The service is responsible for authenticating users and protecting its view and
+API. Operators must trust advertised destinations and use HTTPS in production.
+An unsupported version/kind or invalid URL must not be exposed as a link.
+Multiple capabilities may share a view, and instances of one service may
+advertise different views. A descriptor without a usable view still identifies
+a candidate provider.
+
+The protobuf v1 schema evolves additively: never reuse field numbers or change
+their meaning; consumers ignore unknown fields. Unknown view versions and kinds
+are retained as metadata but not rendered. Introduce a new view version for
+incompatible exposure semantics; existing version 1 meanings never change.
+Older consumers ignore `capabilities`, and newer consumers accept heartbeats
+without them. Capability API compatibility is owned by the service; use a new
+stable capability name for an incompatible API.
+
+Declare descriptors without registering handlers in Cocaine:
+
+```go
+discovery.NewRegistrar(pub, "greeting", nil,
+    discovery.WithEndpoint("https://greeting.example"),
+    discovery.WithCapabilities(discovery.Capability{
+        Name: "example.greeting",
+        View: discovery.View{Version: 1, Kind: "link", URL: "https://greeting.example/ui"},
+    }))
+```
+
+See [`examples/greeting`](examples/greeting) for a runnable service with its
+own API and UI. Add descriptors and handlers in the service to add capabilities;
+no platform change is needed.
+
 Use a distinct Kafka consumer group id per logical consumer so each receives
 every event. Kafka offsets are committed only after the handler succeeds.
 Handler errors go to the transport's error handler and the same event is
