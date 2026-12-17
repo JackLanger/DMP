@@ -1,6 +1,7 @@
-package de.dmp.server.service.archive.ops;
+package de.dmp.server.service.archive;
 
-import de.dmp.server.service.archive.ArchiveContext;
+import de.dmp.server.service.archive.response.StoredFile;
+import de.dmp.server.service.archive.response.StorageReference;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
@@ -10,22 +11,23 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 
-public record StorePathOperation(Path source, String filename, String storageKey) implements ArchiveOperation<String> {
+record StorePathOperation(Path source, String filename, StorageReference reference) implements ArchiveOperation<StoredFile> {
 
     @Override
-    public Mono<String> execute(ArchiveContext context, Scheduler scheduler) {
+    public Mono<StoredFile> execute(ArchiveContext context, Scheduler scheduler) {
         return Mono.fromCallable(() -> archive(context))
                 .subscribeOn(scheduler);
     }
 
-    private String archive(ArchiveContext context) throws IOException {
+    private StoredFile archive(ArchiveContext context) throws IOException {
+        String storageKey = reference.id();
         var existing = context.findArchive(storageKey);
         if (existing.isPresent()) {
             var archive = existing.get();
             if (!archive.strategy().matches(archive.path(), source, filename)) {
                 throw new java.nio.file.FileAlreadyExistsException(archive.path().toString());
             }
-            return storageKey;
+            return FileChecksum.storedFile(reference, archive.path(), archive.strategy());
         }
         var strategy = context.strategyFor(source, filename);
         Path destination = context.archivePath(storageKey, strategy);
@@ -43,7 +45,7 @@ public record StorePathOperation(Path source, String filename, String storageKey
                     throw new java.nio.file.FileAlreadyExistsException(archive.path().toString());
                 }
                 Files.deleteIfExists(temporary);
-                return storageKey;
+                return FileChecksum.storedFile(reference, archive.path(), archive.strategy());
             }
 
             try {
@@ -55,7 +57,7 @@ public record StorePathOperation(Path source, String filename, String storageKey
                 Files.deleteIfExists(temporary);
             }
 
-            return storageKey;
+            return FileChecksum.storedFile(reference, destination, strategy);
         } catch (IOException | RuntimeException ex) {
             try {
                 Files.deleteIfExists(temporary);

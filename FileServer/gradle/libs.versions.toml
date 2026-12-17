@@ -10,6 +10,7 @@ ulid-creator = "5.2.4"
 gzip = "12.1.14"
 yaml = "3.1.8"
 sqlite = "3.49.1.0"
+spotless = "7.2.1"
 
 [plugins]
 asciidoctor = { id = "org.asciidoctor.jvm.convert", version.ref = "asciidoctor" }
@@ -17,6 +18,7 @@ dgs-codegen = { id = "com.netflix.dgs.codegen", version.ref = "dgs-codegen" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-spring = { id = "org.jetbrains.kotlin.plugin.spring", version.ref = "kotlin" }
 protobuf = { id = "com.google.protobuf", version.ref = "protobuf" }
+spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
 spring-dependency-management = { id = "io.spring.dependency-management", version.ref = "spring-dependency-management" }
 

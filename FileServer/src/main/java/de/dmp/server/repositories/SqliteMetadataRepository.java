@@ -135,6 +135,14 @@ public class SqliteMetadataRepository {
 		return write(metadata, false);
 	}
 
+	public void deleteById(UUID id) throws SQLException {
+		try (Connection connection = open(); PreparedStatement statement =
+				connection.prepareStatement("DELETE FROM metadata WHERE id = ?")) {
+			statement.setString(1, id.toString());
+			statement.executeUpdate();
+		}
+	}
+
 	private Metadata write(Metadata metadata, boolean insert) throws SQLException {
 		try (Connection connection = open()) {
 			connection.setAutoCommit(false);

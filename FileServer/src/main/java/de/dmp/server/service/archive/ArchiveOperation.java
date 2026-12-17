@@ -1,12 +1,10 @@
-package de.dmp.server.service.archive.ops;
-
-import de.dmp.server.service.archive.ArchiveContext;
+package de.dmp.server.service.archive;
 
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 
 @FunctionalInterface
-public interface ArchiveOperation<T> {
+interface ArchiveOperation<T> {
 
 	/**
 	 * Creates a reactive operation, scheduling blocking archive I/O on the supplied scheduler.

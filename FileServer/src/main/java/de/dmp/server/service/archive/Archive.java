@@ -1,36 +1,29 @@
 package de.dmp.server.service.archive;
 
-import de.dmp.server.data.dto.MetadataDto;
-import org.springframework.http.codec.multipart.FilePart;
+import java.util.UUID;
+import de.dmp.server.service.archive.request.UploadRequest;
+import de.dmp.server.service.archive.request.ChunkRequest;
+import de.dmp.server.service.archive.response.UploadResult;
+import de.dmp.server.service.archive.response.UploadStatus;
+import de.dmp.server.service.archive.response.StoredFile;
+import de.dmp.server.service.archive.response.ArchivedFile;
+import de.dmp.server.service.archive.response.StorageReference;
 import reactor.core.publisher.Mono;
 
-import java.nio.file.Path;
+public interface Archive {
 
-public interface Archive extends AutoCloseable {
+    Mono<UploadResult> upload(UploadRequest request);
 
-	Path getUploadDir();
+    Mono<UploadStatus> getStatus(UUID id);
 
-	/**
-	 * Starts storing on subscription and emits the storage key after cleanup. Once started,
-	 * storage continues even if subscribers cancel; subscriptions share the same result.
-	 */
-	Mono<String> store(FilePart file);
+    Mono<UploadStatus> appendChunk(UUID id, ChunkRequest request);
 
-	/**
-	 * Stores a completed transfer under its stable key. Repeating the operation with
-	 * matching content returns the same key; conflicting content is rejected.
-	 */
-	Mono<String> store(Path source, String filename, String storageKey);
+    Mono<StoredFile> complete(UUID id);
 
-	/**
-	 * Deletes the archive for the given storage key on subscription.
-	 */
-	Mono<Void> delete(String storageKey);
+    Mono<ArchivedFile> download(StorageReference reference);
 
-	/**
-	 * Emits no value for a missing or empty archive; I/O failures are reported as errors.
-	 * The returned resource opens its stream on demand, and the caller must close that stream.
-	 */
-	Mono<ArchivedFile> retrieve(MetadataDto metadataDto);
+    Mono<Void> delete(StorageReference reference);
+
+    Mono<Void> cancel(UUID id);
 
 }

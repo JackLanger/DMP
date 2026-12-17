@@ -55,7 +55,7 @@ try {
         [System.IO.File]::WriteAllText($requestFile, $request, [System.Text.UTF8Encoding]::new($false))
         $response = & $curl -fsS -H "@$authHeaders" `
             -H "Content-Type: application/json" `
-            --data-binary "@$requestFile" "$ServerUrl/files/transfers"
+            --data-binary "@$requestFile" "$ServerUrl/files"
         if ($LASTEXITCODE -ne 0) {
             throw "Failed to create the transfer session."
         }

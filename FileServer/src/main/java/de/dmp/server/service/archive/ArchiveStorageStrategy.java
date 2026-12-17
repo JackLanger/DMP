@@ -5,6 +5,8 @@ import java.io.OutputStream;
 import java.nio.file.Path;
 import java.util.Optional;
 
+import de.dmp.server.service.archive.response.ArchivedFile;
+
 /**
  * Defines an on-disk representation and how its original content is recovered.
  * Extensions must be unique among the strategies registered in an archive context.

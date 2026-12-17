@@ -153,7 +153,9 @@ The HTTP server uses WebFlux. SQLite metadata operations and blocking ZIP and
 filesystem operations run off the event loop; multipart transfers and
 downloads are streamed reactively.
 `ARCHIVE_UPLOAD_DIR` selects the archive directory, and `ARCHIVE_WORKERS`
-controls the number of archive I/O workers.
+controls the number of archive I/O workers. `ARCHIVE_BUFFER_SIZE` sets the
+maximum size handled as a completed buffered upload (default `10MB`); larger
+requests use resumable transfer state.
 
 Archive storage uses ordered `ArchiveStorageStrategy` implementations. The
 default strategy stores each file as a single-entry `.zip`; existing archives
@@ -163,12 +165,15 @@ ZIP strategy registered when adding formats so previously stored files remain
 accessible. The current HTTP upload and download APIs still represent individual
 files; directory ingestion and browsing require separate API support.
 
-Uploads require `file` and JSON `metadata` multipart parts. The gateway
-requires the user and bearer token headers; cookie sessions and CSRF tokens
-are not used. Metadata must include `fileType`: `FILE`, `DIRECTORY`, or
-`ARCHIVE` (case-insensitive). These are classifications, not MIME types;
-existing metadata and in-progress transfers are migrated as `FILE`. Multipart
-file parts are limited to 100 MiB by default; set
+Uploads use the same `POST /files` endpoint for JSON transfer initiation and
+multipart file uploads. Multipart requests contain `file` and JSON `metadata`
+parts. Include `size` in metadata if the file part has no `Content-Length`;
+large multipart requests also require a SHA-256 `checksum`. The gateway requires
+the user and bearer token headers; cookie sessions and CSRF tokens are not used.
+Metadata must include `fileType`: `FILE`, `DIRECTORY`, or `ARCHIVE`
+(case-insensitive). These are classifications, not MIME types; existing
+metadata and in-progress transfers are migrated as `FILE`. Multipart file parts
+are limited to 100 MiB by default; set
 `FILESERVER_MULTIPART_MAX_DISK_USAGE_PER_PART` (for example, `1GB`) to change
 the limit. Compose and Gradle `bootRun` also read it from
 `.env`; set it in the run configuration for direct IDE runs. The
@@ -191,11 +196,11 @@ password field; FileServer no longer uses it.
 See [TRANSFER-API.md](../wiki/FileServer/TRANSFER-API.md) for the complete protocol and a Node.js
 upload and resume example.
 
-For uploads that may be interrupted, create a session with
-`POST /files/transfers` and JSON containing `filename`, `size`, `sha256`
-(hexadecimal SHA-256 of the complete file), `description`, `fileType`, and `tags`. The
-response includes a stable `transferId`, `offset`, `length`, and `expiresAt`.
-Persist the transfer ID on the client and query `GET` or `HEAD
+For uploads that may be interrupted or exceed `ARCHIVE_BUFFER_SIZE`, initiate
+the upload with `POST /files` and JSON containing `filename`, `size`, `sha256`
+(hexadecimal SHA-256 of the complete file), `description`, `fileType`, and `tags`.
+The response includes a stable `transferId`, `offset`, and `length`. Persist the
+transfer ID on the client and query `GET` or `HEAD
 /files/transfers/{transferId}` after reconnecting to recover the current
 `Upload-Offset`.
 
@@ -222,9 +227,12 @@ Send chunks as `PATCH /files/transfers/{transferId}` with
 of an already accepted range is acknowledged only when its bytes match the
 stored content; conflicting retries and offsets receive `409 Conflict`. Once
 the full file is present, `POST /files/transfers/{transferId}/complete`
-verifies the declared checksum, stores the archive, and creates metadata with
-the transfer ID as its document ID. Repeating completion returns the same
-document ID. `DELETE /files/transfers/{transferId}` abandons the session.
+verifies the declared checksum and stores the archive under the transfer ID. The completion response
+uses the same `StoredFile` shape as buffered uploads.
+Metadata is recorded when the transfer starts, and the file becomes
+downloadable after completion. Repeating completion returns the same stored-file
+result. `DELETE /files/transfers/{transferId}` abandons the session and removes its
+pending metadata.
 
 Partial chunks and checkpoints are stored under `.transfers` in the archive
 directory, so sessions survive FileServer restarts. `ARCHIVE_TRANSFER_EXPIRY`

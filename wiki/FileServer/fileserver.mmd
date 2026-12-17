@@ -1,0 +1,187 @@
+classDiagram
+direction LR
+namespace FileServer {
+
+
+class FileController {
+    -Archive archive
+    -ReactiveMetadataService metadataService
+    +upload(UploadRequest) UploadResult
+    +getUploadStatus(UUID) UploadStatus
+    +appendChunk(UUID, ChunkRequest) UploadStatus
+    +completeUpload(UUID) StoredFile
+    +download(StorageReference) ArchivedFile
+    +delete(StorageReference) void
+}
+
+class Archive {
+    <<interface>>
+    +upload(UploadRequest) UploadResult
+    +getStatus(UUID) UploadStatus
+    +appendChunk(UUID, ChunkRequest) UploadStatus
+    +complete(UUID) StoredFile
+    +download(StorageReference) ArchivedFile
+    +delete(StorageReference) void
+    +cancel(UUID) void
+}
+
+class DefaultArchive {
+    <<internal>>
+    -long bufferSize
+    -ArchiveStorage storage
+    -ResumableTransferService transfers
+    +upload(UploadRequest) UploadResult
+    +getStatus(UUID) UploadStatus
+    +appendChunk(UUID, ChunkRequest) UploadStatus
+    +complete(UUID) StoredFile
+    +download(StorageReference) ArchivedFile
+    +delete(StorageReference) void
+    +cancel(UUID) void
+}
+
+class ArchiveStorage {
+    <<internal interface>>
+    +store(Publisher~ByteBuffer~, String) StoredFile
+    +store(Path, String, StorageReference) StoredFile
+    +retrieve(StorageReference) ArchivedFile
+    +delete(StorageReference) void
+}
+
+class FileSystemArchiveStorage {
+    <<internal>>
+    -ArchiveContext context
+    -Scheduler scheduler
+    +store(Publisher~ByteBuffer~, String) StoredFile
+    +store(Path, String, StorageReference) StoredFile
+    +retrieve(StorageReference) ArchivedFile
+    +delete(StorageReference) void
+    +close() void
+}
+
+class ResumableTransferService {
+    <<internal>>
+    -Path transferRoot
+    -Duration expiry
+    +create(TransferRequest) TransferStatus
+    +status(UUID) TransferStatus
+    +append(UUID, ChunkRequest) TransferStatus
+    +complete(UUID) Upload
+    +delete(UUID) void
+}
+
+class TransferRequest {
+    <<internal>>
+    +String filename
+    +long size
+    +String checksum
+    +String description
+    +String fileType
+    +Set~String~ tags
+}
+
+class TransferStatus {
+    <<internal>>
+    +UUID transferId
+    +long offset
+    +long length
+    +Instant expiresAt
+    +boolean completed
+}
+
+class Upload {
+    <<internal>>
+    +Path path
+    +String filename
+    +String sha256
+}
+
+class ArchiveStorageStrategy {
+    <<extension point>>
+    +extension() String
+    +supports(Path, String) boolean
+    +write(Path, String, OutputStream) void
+    +matches(Path, Path, String) boolean
+    +read(Path) Optional~ArchivedFile~
+}
+
+class UploadRequest {
+    +String filename
+    +long size
+    +String checksum
+    +String description
+}
+
+class UploadResult {
+    <<sealed interface>>
+}
+
+class Completed {
+    +StoredFile storedFile
+}
+
+class InProgress {
+    +UUID transferId
+    +long offset
+    +long length
+}
+
+class UploadStatus {
+    +UUID id
+    +long offset
+    +long length
+    +boolean completed
+}
+
+class ChunkRequest {
+    +long start
+    +long end
+    +long total
+    +byte[] content
+}
+
+class StoredFile {
+    +StorageReference reference
+    +long size
+    +String checksum
+}
+
+class StorageReference {
+    +String id
+}
+
+class ReactiveMetadataService
+class SqliteMetadataRepository
+class MetadataMapper
+class Metadata
+class MetadataDto
+class MetadataVO
+class Tag
+
+}
+
+FileController --> Archive
+Archive <|.. DefaultArchive
+DefaultArchive --> ArchiveStorage
+DefaultArchive --> ResumableTransferService
+ArchiveStorage <|.. FileSystemArchiveStorage
+FileSystemArchiveStorage --> ArchiveContext
+ArchiveContext --> ArchiveStorageStrategy
+
+FileController --> ReactiveMetadataService
+ReactiveMetadataService --> SqliteMetadataRepository
+ReactiveMetadataService --> MetadataMapper
+SqliteMetadataRepository --> Metadata
+MetadataMapper ..> MetadataDto
+MetadataMapper ..> MetadataVO
+Metadata "1" o-- "*" Tag
+
+DefaultArchive ..> UploadRequest
+DefaultArchive ..> UploadResult
+DefaultArchive ..> UploadStatus
+DefaultArchive ..> TransferRequest
+DefaultArchive ..> TransferStatus
+DefaultArchive ..> ChunkRequest
+DefaultArchive ..> StoredFile
+DefaultArchive ..> StorageReference
+UploadResult <|.. Completed
+UploadResult <|.. InProgress

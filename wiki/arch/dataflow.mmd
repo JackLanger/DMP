@@ -1,0 +1,58 @@
+
+flowchart TB
+    subgraph Clients["Client Applications"]
+        Web["Web Portal Client"]
+        Desktop["Desktop Portal Client"]
+        CLI["CLI / curl / HTTP"]
+        External["External Clients"]
+    end
+
+    Caddy["Caddy<br/>Central Ingress & Routing"]
+
+    subgraph Security["AuthGate - FileServer Security Boundary"]
+        direction TB
+        Selector{"Authentication Context"}
+        AuthCentral["AuthCentral<br/>User Authentication"]
+        Secret["SecretService<br/>Service Authentication"]
+        FS["FileServer<br/>Trusted Storage"]
+
+        Selector -->|"User"| AuthCentral
+        Selector -->|"Service"| Secret
+        AuthCentral -->|"Authorized request"| FS
+        Secret -->|"Authorized request"| FS
+    end
+
+    subgraph Services["DMP Service Layer"]
+        Search["SearchService"]
+        AI["AI Services"]
+        Other["Additional Services"]
+    end
+
+    subgraph Cocaine["Cocaine - Messaging & Discovery Backend"]
+        Broker["Cocaine Messaging Broker"]
+        Discovery["Service Discovery<br/>Heartbeat / Capabilities"]
+    end
+
+    Web <-->|"HTTPS"| Caddy
+    Desktop <-->|"HTTPS"| Caddy
+    CLI <-->|"HTTP / HTTPS"| Caddy
+    External <-->|"HTTP / HTTPS"| Caddy
+
+    Caddy -->|"Portal delivery / API routing"| Web
+    Caddy -->|"File requests"| Selector
+
+    Caddy <-->|"API"| Search
+    Caddy <-->|"API"| AI
+    Caddy <-->|"API"| Other
+
+    Search <-->|"Events / Discovery"| Broker
+    AI <-->|"Events / Discovery"| Broker
+    Other <-->|"Events / Discovery"| Broker
+
+    Broker <-->|"Registration / Heartbeats"| Discovery
+
+    Web -.->|"Discovery subscription"| Broker
+
+    style Security fill:#24543b,color:#ffffff
+    style FS fill:#183c2b,color:#ffffff
+    style Cocaine fill:#243b55,color:#ffffff

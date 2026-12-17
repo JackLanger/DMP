@@ -1,9 +1,10 @@
 name: Publish FileServer container
 
 on:
-  push:
+  pull_request:
+    types: [closed]
     branches:
-      - cmd
+      - main
 
 concurrency:
   group: publish-fileserver
@@ -11,28 +12,26 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
   packages: write
 
 jobs:
   publish:
+    if: github.event.pull_request.merged == true
     #runs-on: ubuntu-latest
     runs-on: self-hosted
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '26'
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Build and test FileServer
-        working-directory: FileServer
-        run: ./gradlew build
+      - name: Download jar built by the PR checks
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          run_id=$(gh run list --workflow test.yml --commit "${{ github.event.pull_request.head.sha }}" \
+            --status success --json databaseId --jq '.[0].databaseId')
+          test -n "$run_id" || { echo "No successful Tests run for the PR head commit"; exit 1; }
+          gh run download "$run_id" --name fileserver-jar --dir FileServer/build/libs
 
       - name: Set image and application version
         id: metadata

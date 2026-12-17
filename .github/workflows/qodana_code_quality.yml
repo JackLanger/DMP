@@ -9,7 +9,10 @@ on:
   pull_request:
   push:
     branches:
-      - cmd
+      - main
+      - development
+      - staging
+      - release
 
 jobs:
   qodana:
