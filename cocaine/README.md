@@ -45,10 +45,12 @@ Handler errors go to the transport's error handler and the same event is
 retried every second until it succeeds or the subscription stops. A permanently
 failing event blocks the entire subscription, including its other assigned
 partitions, and requires operator intervention. Cancelling leaves the event
-uncommitted for redelivery. A successful handler can also be called again after
-a commit failure or rebalance, so handlers should be idempotent. These
-guarantees apply only to events that reached Kafka; publishers may be
-best-effort. The in-process broker reports handler failures but does not retry.
+uncommitted. On restart, `WithStartAtLatest` can skip it if the group has no
+committed offset for that partition; the default starts at the earliest
+retained offset. A successful handler can also be called again after a commit
+failure or rebalance, so handlers should be idempotent. These guarantees apply
+only to events that reached Kafka; publishers may be best-effort. The in-process
+broker reports handler failures but does not retry.
 
 ## Regenerating contracts
 
