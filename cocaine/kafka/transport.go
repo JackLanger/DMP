@@ -105,9 +105,9 @@ func (t *Transport) Publish(ctx context.Context, event messaging.Event) error {
 }
 
 // Subscribe starts consuming in the background and returns immediately. The
-// subscription ends when ctx is cancelled or the transport is closed. Offsets
-// are committed after the handler returns, whether or not it failed, so one
-// bad message cannot block a partition; failures go to the error handler.
+// subscription ends when ctx is cancelled or the transport is closed. Failed
+// handlers are reported and retried before fetching another message. Offsets
+// are committed only after the handler succeeds.
 func (t *Transport) Subscribe(ctx context.Context, topics []string, handler messaging.Handler) error {
 	if handler == nil {
 		return messaging.ErrNilHandler
@@ -139,29 +139,59 @@ func (t *Transport) Subscribe(ctx context.Context, topics []string, handler mess
 		defer cancel()
 		defer stop()
 		defer reader.Close()
-		for {
-			m, err := reader.FetchMessage(subCtx)
-			if err != nil {
-				if subCtx.Err() != nil {
+		t.consume(subCtx, reader, handler)
+	}()
+	return nil
+}
+
+type messageReader interface {
+	FetchMessage(context.Context) (kg.Message, error)
+	CommitMessages(context.Context, ...kg.Message) error
+}
+
+func (t *Transport) consume(ctx context.Context, reader messageReader, handler messaging.Handler) {
+	for ctx.Err() == nil {
+		m, err := reader.FetchMessage(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			t.onError(err)
+			if !waitForRetry(ctx) {
+				return
+			}
+			continue
+		}
+		for ctx.Err() == nil {
+			if err := handler(ctx, toEvent(m)); err != nil {
+				if ctx.Err() != nil {
 					return
 				}
 				t.onError(err)
-				select {
-				case <-subCtx.Done():
+				if !waitForRetry(ctx) {
 					return
-				case <-time.After(time.Second):
 				}
 				continue
 			}
-			if err := handler(subCtx, toEvent(m)); err != nil {
-				t.onError(err)
+			if ctx.Err() == nil {
+				if err := reader.CommitMessages(ctx, m); err != nil && ctx.Err() == nil {
+					t.onError(err)
+				}
 			}
-			if err := reader.CommitMessages(subCtx, m); err != nil && subCtx.Err() == nil {
-				t.onError(err)
-			}
+			break
 		}
-	}()
-	return nil
+	}
+}
+
+func waitForRetry(ctx context.Context) bool {
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // ensureTopics creates missing topics so a consumer can join before the first
