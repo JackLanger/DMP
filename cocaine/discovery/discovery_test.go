@@ -146,6 +146,50 @@ func TestUIURLIsPropagatedAndValidated(t *testing.T) {
 	}
 }
 
+func TestCapabilityDiscoveryAndUpdates(t *testing.T) {
+	broker := messaging.NewBroker()
+	defer broker.Close()
+	changes := make(chan Change, 3)
+	reg := NewRegistry(WithOnChange(func(c Change) { changes <- c }))
+	if err := reg.Watch(context.Background(), broker); err != nil {
+		t.Fatal(err)
+	}
+	view := View{Version: 1, Kind: "link", URL: "https://example.test/ui"}
+	caps := []Capability{{Name: "example.one", View: view}, {Name: "example.two", View: view}}
+	registrar, err := NewRegistrar(broker, "example", nil, WithInstanceID("example-1"), WithCapabilities(caps...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps[0].Name = "mutated"
+	if err := registrar.heartbeat(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { return len(reg.ByCapability("example.one")) == 1 })
+	got := reg.ByCapability("example.one")
+	if got[0].Capabilities[0].View != view || len(got[0].Capabilities) != 2 {
+		t.Fatalf("missing metadata: %+v", got)
+	}
+	got[0].Capabilities[0].Name = "mutated"
+	if len(reg.ByCapability("example.one")) != 1 {
+		t.Fatal("returned capabilities alias registry state")
+	}
+	<-changes
+	hb := &discoveryv1.ServiceHeartbeat{ServiceId: "example", InstanceId: "example-1",
+		Capabilities: []*discoveryv1.Capability{{Name: "example.one", View: &discoveryv1.View{Version: 2, Kind: "future", Url: "opaque"}}}}
+	payload, _ := proto.Marshal(hb)
+	if err := broker.Publish(context.Background(), messaging.Event{Topic: TopicHeartbeat, Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case change := <-changes:
+		if change.Kind != Updated || change.Instance.Capabilities[0].View.Version != 2 {
+			t.Fatalf("unexpected update: %+v", change)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("metadata update not reported")
+	}
+}
+
 func TestLifecycleCallbacks(t *testing.T) {
 	broker := messaging.NewBroker()
 	defer broker.Close()

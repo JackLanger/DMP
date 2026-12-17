@@ -7,3 +7,16 @@ const (
 	TopicHeartbeat    = "dmp.discovery.v1.heartbeat"
 	TopicUnregistered = "dmp.discovery.v1.unregistered"
 )
+
+// View describes how a consumer can expose a capability's service-owned UI.
+type View struct {
+	Version uint32 `json:"version"`
+	Kind    string `json:"kind"`
+	URL     string `json:"url"`
+}
+
+// Capability is opaque discovery metadata, not an invocation protocol.
+type Capability struct {
+	Name string `json:"name"`
+	View View   `json:"view"`
+}

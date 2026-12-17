@@ -53,14 +53,20 @@ func WithEndpoint(u string) RegistrarOption {
 	return func(r *Registrar) { r.endpoint = u }
 }
 
+// WithCapabilities advertises service-owned capability descriptors.
+func WithCapabilities(capabilities ...Capability) RegistrarOption {
+	return func(r *Registrar) { r.capabilities = slices.Clone(capabilities) }
+}
+
 // Registrar announces one running service instance and its current tasks.
 type Registrar struct {
-	pub        messaging.Publisher
-	serviceID  string
-	instanceID string
-	interval   time.Duration
-	uiURL      string
-	endpoint   string
+	pub          messaging.Publisher
+	serviceID    string
+	instanceID   string
+	interval     time.Duration
+	uiURL        string
+	endpoint     string
+	capabilities []Capability
 
 	mu     sync.Mutex
 	tasks  []string
@@ -136,6 +142,12 @@ func (r *Registrar) heartbeat(ctx context.Context) error {
 	r.mu.Lock()
 	tasks := slices.Clone(r.tasks)
 	r.mu.Unlock()
+	capabilities := make([]*discoveryv1.Capability, 0, len(r.capabilities))
+	for _, c := range r.capabilities {
+		capabilities = append(capabilities, &discoveryv1.Capability{Name: c.Name, View: &discoveryv1.View{
+			Version: c.View.Version, Kind: c.View.Kind, Url: c.View.URL,
+		}})
+	}
 	return r.publish(ctx, TopicHeartbeat, &discoveryv1.ServiceHeartbeat{
 		ServiceId:       r.serviceID,
 		InstanceId:      r.instanceID,
@@ -144,6 +156,7 @@ func (r *Registrar) heartbeat(ctx context.Context) error {
 		IntervalSeconds: uint32(r.interval / time.Second),
 		UiUrl:           r.uiURL,
 		Endpoint:        r.endpoint,
+		Capabilities:    capabilities,
 	})
 }
 

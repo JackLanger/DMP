@@ -31,6 +31,20 @@ message ServiceHeartbeat {
   // instance directly, e.g. "grpc://llm-1.internal:9090". Service-to-service
   // only: it must never be forwarded to browsers or Portal.
   string endpoint = 7;
+  // Capability descriptors are metadata; discovery does not invoke them.
+  repeated Capability capabilities = 8;
+}
+
+message View {
+  // Version 1 defines kind "link" and an absolute HTTP(S) URL.
+  uint32 version = 1;
+  string kind = 2;
+  string url = 3;
+}
+
+message Capability {
+  string name = 1;
+  View view = 2;
 }
 
 // ServiceUnregistered is published on graceful shutdown to speed up removal.

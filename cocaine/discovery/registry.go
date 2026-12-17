@@ -26,13 +26,14 @@ const (
 
 // Instance is the consumer-side view of one service instance.
 type Instance struct {
-	ServiceID  string
-	InstanceID string
-	Tasks      []string
-	UIURL      string // empty when the service exposes no (valid) UI
-	Endpoint   string // empty when the instance advertises no (valid) endpoint
-	LastSeen   time.Time
-	Available  bool
+	ServiceID    string
+	InstanceID   string
+	Tasks        []string
+	Capabilities []Capability
+	UIURL        string // empty when the service exposes no (valid) UI
+	Endpoint     string // empty when the instance advertises no (valid) endpoint
+	LastSeen     time.Time
+	Available    bool
 }
 
 // ChangeKind describes a lifecycle transition of an instance.
@@ -98,25 +99,27 @@ type Registry struct {
 }
 
 type entry struct {
-	serviceID  string
-	instanceID string
-	tasks      []string
-	uiURL      string
-	endpoint   string
-	lastSeen   time.Time
-	timeout    time.Duration
-	available  bool
+	serviceID    string
+	instanceID   string
+	tasks        []string
+	capabilities []Capability
+	uiURL        string
+	endpoint     string
+	lastSeen     time.Time
+	timeout      time.Duration
+	available    bool
 }
 
 func (e *entry) view(now time.Time) Instance {
 	return Instance{
-		ServiceID:  e.serviceID,
-		InstanceID: e.instanceID,
-		Tasks:      slices.Clone(e.tasks),
-		UIURL:      e.uiURL,
-		Endpoint:   e.endpoint,
-		LastSeen:   e.lastSeen,
-		Available:  e.available && now.Sub(e.lastSeen) <= e.timeout,
+		ServiceID:    e.serviceID,
+		InstanceID:   e.instanceID,
+		Tasks:        slices.Clone(e.tasks),
+		Capabilities: slices.Clone(e.capabilities),
+		UIURL:        e.uiURL,
+		Endpoint:     e.endpoint,
+		LastSeen:     e.lastSeen,
+		Available:    e.available && now.Sub(e.lastSeen) <= e.timeout,
 	}
 }
 
@@ -181,15 +184,26 @@ func (r *Registry) heartbeat(hb *discoveryv1.ServiceHeartbeat) {
 		interval = DefaultInterval
 	}
 	now := r.now()
+	capabilities := make([]Capability, 0, len(hb.Capabilities))
+	for _, c := range hb.Capabilities {
+		if c == nil || c.Name == "" {
+			continue
+		}
+		v := c.GetView()
+		capabilities = append(capabilities, Capability{Name: c.Name, View: View{
+			Version: v.GetVersion(), Kind: v.GetKind(), URL: v.GetUrl(),
+		}})
+	}
 	next := &entry{
-		serviceID:  hb.ServiceId,
-		instanceID: hb.InstanceId,
-		tasks:      normalize(hb.AvailableTasks),
-		uiURL:      validUIURL(hb.UiUrl),
-		endpoint:   validEndpoint(hb.Endpoint),
-		lastSeen:   now,
-		timeout:    missedHeartbeats * interval,
-		available:  true,
+		serviceID:    hb.ServiceId,
+		instanceID:   hb.InstanceId,
+		tasks:        normalize(hb.AvailableTasks),
+		capabilities: capabilities,
+		uiURL:        validUIURL(hb.UiUrl),
+		endpoint:     validEndpoint(hb.Endpoint),
+		lastSeen:     now,
+		timeout:      missedHeartbeats * interval,
+		available:    true,
 	}
 
 	r.mu.Lock()
@@ -199,7 +213,7 @@ func (r *Registry) heartbeat(hb *discoveryv1.ServiceHeartbeat) {
 	switch {
 	case !known || !old.view(now).Available:
 		changes = append(changes, Change{Available, next.view(now)})
-	case !slices.Equal(old.tasks, next.tasks) || old.uiURL != next.uiURL || old.endpoint != next.endpoint || old.serviceID != next.serviceID:
+	case !slices.Equal(old.tasks, next.tasks) || !slices.Equal(old.capabilities, next.capabilities) || old.uiURL != next.uiURL || old.endpoint != next.endpoint || old.serviceID != next.serviceID:
 		changes = append(changes, Change{Updated, next.view(now)})
 	}
 	r.commit(changes)
@@ -281,6 +295,14 @@ func (r *Registry) ByTask(task string) []Instance {
 	all := r.Instances()
 	return slices.DeleteFunc(all, func(i Instance) bool {
 		return !i.Available || !slices.Contains(i.Tasks, task)
+	})
+}
+
+// ByCapability returns available candidate providers without invoking them.
+func (r *Registry) ByCapability(name string) []Instance {
+	all := r.Instances()
+	return slices.DeleteFunc(all, func(i Instance) bool {
+		return !i.Available || !slices.ContainsFunc(i.Capabilities, func(c Capability) bool { return c.Name == name })
 	})
 }
 
