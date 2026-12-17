@@ -17,8 +17,9 @@ communication.
 The architectural principle is:
 
 > Services announce what they can do. Kafka distributes events.
-> Interested services independently react. Portal discovers the
-> available capabilities and exposes them to users.
+> Interested services independently react. Portal never talks to Cocaine:
+> it learns which services are available, and their UI URLs, from the
+> ServiceDirectory API.
 
 ## 2. Architectural boundaries
 
@@ -53,17 +54,17 @@ The architectural principle is:
 
 Portal is responsible for presenting the service ecosystem to clients.
 
-It should: - Expose a unified client-facing API. - Discover services by
-consuming their Kafka heartbeat announcements. - Maintain a local
-projection of currently available service instances and capabilities. -
-Dynamically expose available tasks to the UI. - Coordinate user-facing
-workflows where coordination is genuinely needed. - Consume relevant
-processing and lifecycle events to update client-facing state.
+It should: - Expose a unified client-facing API. - Discover available
+services, their tasks and UI URLs from the ServiceDirectory API
+(`GET /v1/services`). - Dynamically expose available tasks and service
+UIs. - Coordinate user-facing workflows where coordination is genuinely
+needed. - Obtain processing state from the services themselves through
+their APIs.
 
-It should not: - Dispatch every service-to-service message. - Be
-required for services to communicate. - Proxy all Kafka traffic. - Own
-the business logic of individual services. - Be the authoritative owner
-of every service's availability.
+It should not: - Connect to Kafka or Cocaine. - Dispatch every
+service-to-service message. - Be required for services to communicate. -
+Own the business logic of individual services. - Be the authoritative
+owner of every service's availability.
 
 Portal is one participant in the ecosystem, not its central transport
 layer.
@@ -91,10 +92,11 @@ Portal exists.
 
 ## 3. Service discovery through heartbeat events
 
-Discovery should be passive from Portal's perspective. Portal does not
-periodically call every service to ask whether it is alive.
+Discovery is passive. Nobody periodically calls every service to ask
+whether it is alive. Cocaine carries discovery between services only;
+Portal gets the result through ServiceDirectory (see below).
 
-Instead, each service periodically publishes a `ServiceHeartbeat` event
+Each service periodically publishes a `ServiceHeartbeat` event
 to Kafka. The event contains the service identity and the tasks
 currently offered by that instance.
 
@@ -110,9 +112,17 @@ currently offered by that instance.
     "text.generate",
     "text.summarize",
     "embeddings.generate"
-  ]
+  ],
+  "uiUrl": "https://llm.example/ui",
+  "endpoint": "grpc://llm-7f31.internal:9090"
 }
 ```
+
+`uiUrl` is optional: an absolute http(s) URL of the service's UI, if it
+exposes one. `endpoint` is optional: the absolute URL
+(`scheme://host[:port]`, no credentials) where other services call this
+instance directly. The authoritative schema is the protobuf contract in
+`cocaine/contracts/proto`.
 
 This is an initial contract, not a final schema. Add fields only when a
 concrete consumer requires them.
@@ -148,18 +158,21 @@ running, the next heartbeat advertises the updated set.
 
 1.  A service starts.
 2.  It publishes a `ServiceHeartbeat`.
-3.  Portal consumes the event and adds or updates that instance in its
-    local projection.
+3.  Interested services (and ServiceDirectory) consume the event and add
+    or update that instance in their local projections.
 4.  The service periodically publishes another heartbeat.
-5.  Portal refreshes the instance's last-seen time and capability
+5.  Consumers refresh the instance's last-seen time and capability
     snapshot.
-6.  If heartbeats stop, Portal marks the instance unavailable after a
+6.  If heartbeats stop, each consumer marks the instance unavailable after a
     configurable timeout.
 7.  On graceful shutdown, the service may publish an explicit
     `ServiceUnregistered` event to accelerate removal.
 
 The heartbeat is the normal discovery and liveness mechanism. A separate
-registration handshake with Portal is not required.
+registration handshake is not required: starting to heartbeat is how a
+service is hot-loaded, and stopping (or `ServiceUnregistered`) is how it
+is unloaded. Consumers can react to these transitions through Cocaine's
+registry callbacks.
 
 ### Initial timing assumptions
 
@@ -177,10 +190,11 @@ availability.
 
 ### Who consumes heartbeats?
 
-Portal is not the only possible consumer. Other infrastructure
-components may independently maintain projections:
+Any service or infrastructure component may independently maintain a
+projection. Portal is not one of them:
 
--   Portal: capability discovery and UI presentation.
+-   ServiceDirectory: serves the available-services list, including UI
+    URLs, to Portal over HTTP. It only consumes; it dispatches nothing.
 -   Monitoring: service health and availability.
 -   Scheduler: service selection or workload placement.
 -   Registry component: an optional shared authoritative view, if one
@@ -195,7 +209,7 @@ only if a concrete requirement justifies it.
 Multiple independent services must be able to react to the same event.
 
 For example, `DocumentUploaded` may be consumed by: -
-`data-processing-service` - `index-service` - `portal-server` -
+`data-processing-service` - `index-service` - `service-directory` -
 `monitoring`
 
 Each logical consumer uses its own Kafka consumer group. Each group
@@ -222,7 +236,8 @@ Assume the ecosystem contains:
 ### Upload flow
 
 1.  A client requests an upload through Portal.
-2.  Portal calls the File Service directly through its synchronous API.
+2.  Portal calls the File Service through its synchronous API (via the
+    authenticating gateway).
 3.  File Service persists the document.
 4.  File Service publishes `DocumentUploaded`.
 5.  Data Processing Service consumes `DocumentUploaded`.
@@ -236,11 +251,11 @@ Assume the ecosystem contains:
     its document index.
 11. Index Service may also consume `DocumentContentProcessed` if it
     needs the transformed content.
-12. Portal independently consumes relevant events and updates the
-    user-facing processing state.
+12. Portal reads processing state from the services' APIs; it does not
+    consume events.
 
-File Service does not need to know about Data Processing Service, Index
-Service or Portal. The consumers do not need to know about each other.
+File Service does not need to know about Data Processing Service or
+Index Service. The consumers do not need to know about each other.
 
 ### Read flow
 
@@ -318,7 +333,8 @@ production-ready:
     capability, the service announcement or a separate service
     description must eventually provide a resolvable endpoint or routing
     mechanism. Do not assume `serviceId` alone is sufficient to make a
-    direct connection.
+    direct connection. Heartbeats carry an optional service-to-service
+    `endpoint` (never exposed to Portal) next to the optional `uiUrl`.
 
 ## 8. Development path
 
@@ -334,8 +350,8 @@ model.
 -   [ ] Define event envelope fields: event ID, event type, timestamp,
     correlation ID and schema version.
 -   [ ] Define initial Kafka topic and consumer-group conventions.
--   [ ] Decide how service endpoints are advertised and resolved for
-    direct calls.
+-   [x] Decide how service endpoints are advertised and resolved for
+    direct calls (heartbeat `endpoint`, `Registry.Resolve`).
 -   [ ] Document which interactions use Kafka and which use gRPC.
 
 **Deliverable:** A small, versioned set of messaging contracts and
@@ -360,15 +376,17 @@ without Portal mediation.
 -   [ ] Implement periodic heartbeat publication in a service.
 -   [ ] Include service ID, instance ID, timestamp and available tasks.
 -   [ ] Implement graceful `ServiceUnregistered` publication.
--   [ ] Implement a Portal heartbeat consumer.
+-   [ ] Implement the ServiceDirectory consumer and its
+    `GET /v1/services` API for Portal.
 -   [ ] Maintain a local service-instance projection.
 -   [ ] Implement heartbeat expiration and recovery after a service
     returns.
 -   [ ] Test multiple instances of one logical service.
 -   [ ] Test capability changes while a service is running.
 
-**Deliverable:** Portal can dynamically discover available service
-instances and capabilities without polling them.
+**Deliverable:** Portal can dynamically discover available services,
+capabilities and UI URLs through ServiceDirectory without polling them
+and without connecting to Cocaine.
 
 ### Phase 4 --- Establish service communication
 
@@ -396,14 +414,14 @@ without Portal as an intermediary.
 -   [ ] Publish processing completion/failure events.
 -   [ ] Implement Index Service consumption and index updates.
 -   [ ] Add correlation IDs and idempotent processing.
--   [ ] Expose processing state to Portal through consumed events.
+-   [ ] Expose processing state through service APIs that Portal reads.
 
 **Deliverable:** An end-to-end asynchronous document-processing
 workflow.
 
 ### Phase 6 --- Dynamic Portal integration
 
--   [ ] Consume service discovery announcements.
+-   [ ] Consume the ServiceDirectory API.
 -   [ ] Expose currently available capabilities through the Portal API.
 -   [ ] Map capability identifiers to UI functionality.
 -   [ ] Handle unavailable services and capabilities.
@@ -436,10 +454,12 @@ ecosystem.
 These should be decided when implementation requirements become
 concrete:
 
-1.  Whether service discovery remains a Portal-local projection or
-    evolves into a dedicated registry component.
-2.  Whether service endpoints are included in heartbeats or resolved
-    through a separate service description.
+1.  ~~Whether discovery is a Portal-local projection or a dedicated
+    component~~ Decided: Portal never talks to Cocaine; ServiceDirectory
+    is the single bridge.
+2.  ~~Whether service endpoints are included in heartbeats or resolved
+    through a separate service description~~ Decided: heartbeats carry an
+    optional `endpoint`; `Registry.Resolve(task)` returns it.
 3.  Whether capability selection is performed by Portal, a dedicated
     scheduler, or the invoking service.
 4.  Whether asynchronous commands use dedicated command topics or a
@@ -456,14 +476,15 @@ concrete:
 3.  Every service can independently publish and consume events.
 4.  One event can be consumed by multiple independent consumer groups.
 5.  Services own their capabilities, business logic and data.
-6.  Service discovery is based on heartbeat announcements, not Portal
-    polling.
+6.  Service discovery is based on heartbeat announcements, not polling.
+    Portal receives the result from ServiceDirectory, never from Cocaine.
 7.  Heartbeats advertise service identity and currently available tasks.
 8.  Use direct APIs for synchronous queries and operations requiring
     immediate responses.
 9.  Do not introduce central components without a concrete
     responsibility that requires them.
 
-The target is a service ecosystem in which Portal can disappear
-temporarily without stopping communication and processing between
+Cocaine is the plugin seam: services are hot-loaded and unloaded by
+starting and stopping their heartbeats. The target is a service
+ecosystem in which Portal can disappear temporarily without stopping communication and processing between
 independent services.

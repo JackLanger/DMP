@@ -4,6 +4,7 @@ package de.dmp.server.service.archive;
 import de.dmp.server.data.dto.MetadataDto;
 import de.dmp.server.data.Metadata;
 import de.dmp.server.service.ReactiveMetadataService;
+import de.dmp.server.service.events.FileEvents;
 import de.dmp.server.controller.FileController;
 import de.dmp.server.controller.ResumableUploadRequest;
 import de.dmp.server.controller.UploadMetadataRequest;
@@ -55,6 +56,7 @@ class FileControllerTest {
 	Path uploadDir;
 
 	private ReactiveMetadataService uploadMetadataService;
+	private FileEvents fileEvents;
 
 	private FileController controller;
 	private FileSystemArchiveStorage archive;
@@ -124,14 +126,20 @@ class FileControllerTest {
 	void setUp() throws IOException {
 
 		uploadMetadataService = mock(ReactiveMetadataService.class);
-		when(uploadMetadataService.create(any())).thenAnswer(invocation -> Mono.just(new Metadata()));
+		fileEvents = mock(FileEvents.class);
+		when(uploadMetadataService.create(any())).thenAnswer(invocation -> {
+			MetadataDto dto = invocation.getArgument(0);
+			Metadata saved = new Metadata();
+			saved.setId(dto.id());
+			return Mono.just(saved);
+		});
 		when(uploadMetadataService.findById(any(UUID.class))).thenReturn(Mono.empty());
 		when(uploadMetadataService.update(any(), any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
 		when(uploadMetadataService.deleteById(any(UUID.class))).thenReturn(Mono.empty());
 		archive = new FileSystemArchiveStorage(uploadDir);
 		transfers = new ResumableTransferService(uploadDir, Duration.ofHours(24));
-		controller = new FileController(new DefaultArchive(archive, transfers, 10 * 1024 * 1024L),
-				uploadMetadataService);
+		controller = new FileController(new DefaultArchive(archive, transfers, 10 * 1024 * 1024L, fileEvents),
+				uploadMetadataService, fileEvents);
 	}
 
 	@AfterEach
@@ -236,7 +244,7 @@ class FileControllerTest {
 			var mockedArchive = mock(Archive.class);
 			when(mockedArchive.download(any())).thenReturn(Mono.just(
 					new de.dmp.server.service.archive.response.ArchivedFile(content, content.contentLength())));
-			var reactiveController = new FileController(mockedArchive, uploadMetadataService);
+			var reactiveController = new FileController(mockedArchive, uploadMetadataService, fileEvents);
 			DataBuffer data = reactiveController.download(id, null, null)
 					.flatMap(response -> DataBufferUtils.join(response.getBody()))
 					.subscribeOn(reactor.core.scheduler.Schedulers.parallel()).block(Duration.ofSeconds(5));
@@ -398,6 +406,27 @@ class FileControllerTest {
 		assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
 		assertNull(archive.retrieve(stored.reference()).block(Duration.ofSeconds(5)));
 		verify(uploadMetadataService).deleteById(id);
+		verify(fileEvents).deleted(id);
+	}
+
+	@Test
+	void doesNotPublishWhenFileIsMissing() {
+		UUID id = UUID.randomUUID();
+		when(uploadMetadataService.findDtoById(id)).thenReturn(Mono.empty());
+		assertEquals(HttpStatus.NOT_FOUND, controller.delete(id).block(Duration.ofSeconds(5)).getStatusCode());
+		verifyNoInteractions(fileEvents);
+	}
+
+	@Test
+	void doesNotPublishWhenMetadataDeletionFails() {
+		UUID id = UUID.randomUUID();
+		Archive mockedArchive = mock(Archive.class);
+		when(mockedArchive.delete(any())).thenReturn(Mono.empty());
+		when(uploadMetadataService.findDtoById(id)).thenReturn(Mono.just(metadata(id, "file.txt", "key")));
+		when(uploadMetadataService.deleteById(id)).thenReturn(Mono.error(new IllegalStateException("database failure")));
+		FileController failingController = new FileController(mockedArchive, uploadMetadataService, fileEvents);
+		assertThrows(IllegalStateException.class, () -> failingController.delete(id).block(Duration.ofSeconds(5)));
+		verifyNoInteractions(fileEvents);
 	}
 
 	@Nested
@@ -409,7 +438,7 @@ class FileControllerTest {
 			String sha256 = java.util.HexFormat.of().formatHex(
 					java.security.MessageDigest.getInstance("SHA-256").digest(contents));
 			FileController transferController = new FileController(
-					new DefaultArchive(archive, transfers, 0), uploadMetadataService);
+					new DefaultArchive(archive, transfers, 0, fileEvents), uploadMetadataService, fileEvents);
 			WebTestClient client = WebTestClient.bindToController(transferController).build();
 			UploadResult.InProgress started = client.post().uri("/files")
 					.contentType(MediaType.APPLICATION_JSON)
@@ -459,6 +488,7 @@ class FileControllerTest {
 			var metadata = org.mockito.ArgumentCaptor.forClass(MetadataDto.class);
 			verify(uploadMetadataService, times(1)).create(metadata.capture());
 			assertEquals("ARCHIVE", metadata.getValue().fileType());
+			verify(fileEvents, times(1)).uploaded(id);
 		}
 
 	}
@@ -492,6 +522,7 @@ class FileControllerTest {
 			assertArchiveContains(uploadDir.resolve(key + ".zip"), contents);
 			var created = org.mockito.ArgumentCaptor.forClass(MetadataDto.class);
 			verify(uploadMetadataService).create(created.capture());
+			verify(fileEvents).uploaded(created.getValue().id());
 			assertEquals("report.txt", created.getValue().name());
 			assertEquals("ARCHIVE", created.getValue().fileType());
 			assertEquals(Set.of("research"), created.getValue().tags());
@@ -581,13 +612,14 @@ class FileControllerTest {
 		void removesNewArchiveIfMetadataPersistenceFails() throws IOException {
 
 			FilePart file = filePart("report.txt", "contents".getBytes());
-			when(uploadMetadataService.create(any())).thenReturn(Mono.error(new IllegalStateException("metadata failed")));
+			doReturn(Mono.error(new IllegalStateException("metadata failed"))).when(uploadMetadataService).create(any());
 
 			assertThrows(IllegalStateException.class, () -> controller.upload(
 					                                                          file, new UploadMetadataRequest(null, "description", "FILE", Set.of())
 			                                                                 )
 			                                                          .block(Duration.ofSeconds(5)));
 			assertEquals(0, archiveCount());
+			verifyNoInteractions(fileEvents);
 		}
 
 		@Test

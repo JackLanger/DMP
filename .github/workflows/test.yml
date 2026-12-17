@@ -37,9 +37,39 @@ jobs:
       - name: Build SecretService image
         uses: docker/build-push-action@v6
         with:
-          context: SecretService
+          context: .
           file: SecretService/Containerfile
           push: false
+
+  cocaine:
+    name: Cocaine tests
+    runs-on: self-hosted
+    defaults:
+      run:
+        working-directory: cocaine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cocaine/go.mod
+          cache-dependency-path: cocaine/go.sum
+      - run: go test -race ./...
+      - run: go vet ./...
+
+  servicedirectory:
+    name: ServiceDirectory tests
+    runs-on: self-hosted
+    defaults:
+      run:
+        working-directory: ServiceDirectory
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ServiceDirectory/go.mod
+          cache-dependency-path: ServiceDirectory/go.sum
+      - run: go test -race ./...
+      - run: go vet ./...
 
   fileserver:
     name: FileServer tests
@@ -69,6 +99,30 @@ jobs:
             FileServer/build/reports/tests
             FileServer/build/test-results
           if-no-files-found: ignore
+
+  cocaine-integration:
+    name: Cocaine network integration
+    runs-on: self-hosted
+    needs: fileserver
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fileserver-jar
+          path: FileServer/build/libs
+      - name: Run isolated integration network
+        env:
+          COMPOSE_PROJECT_NAME: cocaine-it-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          export VERSION="$(cat FileServer/VERSION)"
+          docker compose -f cocaine/compose.integration.yaml up --build --abort-on-container-exit --exit-code-from integration
+      - name: Remove integration network
+        if: always()
+        env:
+          COMPOSE_PROJECT_NAME: cocaine-it-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          export VERSION="$(cat FileServer/VERSION)"
+          docker compose -f cocaine/compose.integration.yaml down --remove-orphans
 
   portal:
     name: Portal checks

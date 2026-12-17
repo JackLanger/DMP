@@ -5,6 +5,7 @@ import de.dmp.server.data.FileType;
 import de.dmp.server.data.dto.MetadataDto;
 import de.dmp.server.data.Metadata;
 import de.dmp.server.service.ReactiveMetadataService;
+import de.dmp.server.service.events.FileEvents;
 import de.dmp.server.service.archive.Archive;
 import de.dmp.server.service.archive.request.ChunkRequest;
 import de.dmp.server.service.archive.request.UploadRequest;
@@ -47,11 +48,13 @@ public class FileController {
 
 	private final Archive archive;
 	private final ReactiveMetadataService metadataService;
+	private final FileEvents fileEvents;
 
 	@Autowired
-	public FileController(Archive archive, ReactiveMetadataService metadataService) {
+	public FileController(Archive archive, ReactiveMetadataService metadataService, FileEvents fileEvents) {
 		this.metadataService = metadataService;
 		this.archive = archive;
+		this.fileEvents = fileEvents;
 	}
 
 	@GetMapping("/all")
@@ -89,6 +92,7 @@ public class FileController {
 		return metadataService.findDtoById(id)
 				.flatMap(metadata -> archive.delete(new StorageReference(metadata.fileLocation()))
 						.then(metadataService.deleteById(id))
+						.doOnSuccess(ignored -> fileEvents.deleted(id))
 						.thenReturn(ResponseEntity.noContent().<Void>build()))
 				.defaultIfEmpty(ResponseEntity.notFound().<Void>build());
 	}
@@ -255,6 +259,7 @@ public class FileController {
 						if (result instanceof UploadResult.Completed completed) {
 							StoredFile stored = completed.storedFile();
 							return persistUpload(file, metadata, stored)
+									.doOnNext(saved -> fileEvents.uploaded(saved.getId()))
 									.thenReturn(ResponseEntity.status(HttpStatus.CREATED).body(result))
 									.onErrorResume(error -> deleteArchive(stored.reference())
 											.onErrorResume(cleanup -> {

@@ -1,20 +1,19 @@
 package cocaine
 
-import (
-	messaging "cocaine/internal"
-	"context"
+import "cocaine/messaging"
+
+type (
+	Event      = messaging.Event
+	Handler    = messaging.Handler
+	Publisher  = messaging.Publisher
+	Subscriber = messaging.Subscriber
+	Broker     = messaging.Broker
+	Option     = messaging.Option
 )
 
-type Publisher interface {
-	Publish(ctx context.Context, event messaging.Event) error
-}
-
-type Subscriber interface {
-	Subscribe(
-		ctx context.Context,
-		topics []string,
-		handler Handler,
-	) error
-}
-
-type Handler func(context.Context, messaging.Event) error
+var (
+	NewBroker        = messaging.NewBroker
+	WithBufferSize   = messaging.WithBufferSize
+	WithErrorHandler = messaging.WithErrorHandler
+	ErrClosed        = messaging.ErrClosed
+)

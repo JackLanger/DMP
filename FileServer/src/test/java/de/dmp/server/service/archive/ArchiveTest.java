@@ -1,6 +1,7 @@
 package de.dmp.server.service.archive;
 
 import de.dmp.server.service.archive.request.ChunkRequest;
+import de.dmp.server.service.events.FileEvents;
 import de.dmp.server.service.archive.request.UploadRequest;
 import de.dmp.server.service.archive.response.StoredFile;
 import de.dmp.server.service.archive.response.UploadResult;
@@ -31,7 +32,8 @@ class ArchiveTest {
 	void setUp() throws Exception {
 		archive = new FileSystemArchiveStorage(uploadDir);
 		facade = new DefaultArchive(
-				archive, new ResumableTransferService(uploadDir, Duration.ofHours(1)), 4);
+				archive, new ResumableTransferService(uploadDir, Duration.ofHours(1)), 4,
+				org.mockito.Mockito.mock(FileEvents.class));
 	}
 
 	@AfterEach

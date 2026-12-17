@@ -182,6 +182,25 @@ default). Multipart requests exceeding a size limit receive HTTP 413.
 The former SOAP starter was removed because it selected Spring MVC;
 there are currently no SOAP endpoints in FileServer.
 
+### File events
+
+Set `COCAINE_KAFKA_BROKERS` to a comma-separated list of Kafka bootstrap
+addresses reachable by FileServer to enable Cocaine events. In Compose the
+brokers must be reachable on the private backend network. With the setting
+unset FileServer runs without publishing events.
+
+After a buffered upload is saved, or a resumable upload is completed for the
+first time, FileServer publishes `file.uploaded`. It publishes `file.deleted`
+after the archive and metadata have been deleted. The payload is the file
+metadata UUID as UTF-8 text, the publisher/key is `fileserver`, and the
+`dmp-event-id` header contains an event UUID. Both topics may have multiple
+partitions; no ordering between topics is guaranteed.
+
+Publishing is best effort: failures are logged and do not roll back file
+operations. There is no durable outbox, so events may be lost during broker
+outages or process termination. Consumers should tolerate duplicate events.
+This mechanism is not an audit log.
+
 CORS is handled by SecretService. Set `SECRET_ALLOWED_ORIGINS` to a
 comma-separated list of exact trusted frontend origins (for example,
 `https://portal.example.com`); the Compose example lists local Vite and Tauri

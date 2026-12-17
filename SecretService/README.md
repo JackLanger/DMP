@@ -79,6 +79,12 @@ returns 401 for invalid credentials, 503 for validation failures, and 502
 when the upstream is unavailable. Token revocation affects subsequent requests,
 not an already-running transfer.
 
+`COCAINE_KAFKA_BROKERS` (comma-separated, optional) makes the service announce
+itself on Cocaine with periodic heartbeats and an unregistration on graceful
+shutdown. Without it the service runs standalone. `COCAINE_ADVERTISE_URL`
+(optional absolute URL without credentials) is the address other services use
+to call this instance; it is never shown to Portal.
+
 Browser clients use `SECRET_ALLOWED_ORIGINS` for both account and file APIs,
 including multipart uploads, resumable transfers and range downloads. The
 gateway streams file bodies without the 8 KiB limit used for its JSON APIs.
