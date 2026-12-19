@@ -26,13 +26,14 @@ const (
 
 // Instance is the consumer-side view of one service instance.
 type Instance struct {
-	ServiceID  string
-	InstanceID string
-	Tasks      []string
-	UIURL      string // empty when the service exposes no (valid) UI
-	Endpoint   string // empty when the instance advertises no (valid) endpoint
-	LastSeen   time.Time
-	Available  bool
+	ServiceID    string
+	InstanceID   string
+	Tasks        []string
+	Capabilities []Capability
+	UIURL        string // empty when the service exposes no (valid) UI
+	Endpoint     string // empty when the instance advertises no (valid) endpoint
+	LastSeen     time.Time
+	Available    bool
 }
 
 // ChangeKind describes a lifecycle transition of an instance.
@@ -41,7 +42,7 @@ type ChangeKind int
 const (
 	// Available: first heartbeat, or recovery after being unavailable.
 	Available ChangeKind = iota + 1
-	// Updated: tasks or UI URL changed while available.
+	// Updated: advertised metadata changed while available.
 	Updated
 	// Unavailable: heartbeats stopped; the instance may still come back.
 	Unavailable
@@ -83,8 +84,8 @@ func WithOnChange(fn func(Change)) RegistryOption {
 	return func(r *Registry) { r.onChange = fn }
 }
 
-// Registry is a local projection of live instances built from heartbeats.
-// Every consumer owns its own; none is authoritative.
+// Registry automatically maintains a local catalogue from pushed heartbeats.
+// Each registry is an eventually consistent projection, not an authority.
 type Registry struct {
 	retention  time.Duration
 	sweepEvery time.Duration
@@ -98,25 +99,27 @@ type Registry struct {
 }
 
 type entry struct {
-	serviceID  string
-	instanceID string
-	tasks      []string
-	uiURL      string
-	endpoint   string
-	lastSeen   time.Time
-	timeout    time.Duration
-	available  bool
+	serviceID    string
+	instanceID   string
+	tasks        []string
+	capabilities []Capability
+	uiURL        string
+	endpoint     string
+	lastSeen     time.Time
+	timeout      time.Duration
+	available    bool
 }
 
 func (e *entry) view(now time.Time) Instance {
 	return Instance{
-		ServiceID:  e.serviceID,
-		InstanceID: e.instanceID,
-		Tasks:      slices.Clone(e.tasks),
-		UIURL:      e.uiURL,
-		Endpoint:   e.endpoint,
-		LastSeen:   e.lastSeen,
-		Available:  e.available && now.Sub(e.lastSeen) <= e.timeout,
+		ServiceID:    e.serviceID,
+		InstanceID:   e.instanceID,
+		Tasks:        slices.Clone(e.tasks),
+		Capabilities: slices.Clone(e.capabilities),
+		UIURL:        e.uiURL,
+		Endpoint:     e.endpoint,
+		LastSeen:     e.lastSeen,
+		Available:    e.available && now.Sub(e.lastSeen) <= e.timeout,
 	}
 }
 
@@ -181,15 +184,26 @@ func (r *Registry) heartbeat(hb *discoveryv1.ServiceHeartbeat) {
 		interval = DefaultInterval
 	}
 	now := r.now()
+	capabilities := make([]Capability, 0, len(hb.Capabilities))
+	for _, c := range hb.Capabilities {
+		if c == nil || c.Name == "" {
+			continue
+		}
+		v := c.GetView()
+		capabilities = append(capabilities, Capability{Name: c.Name, View: View{
+			Version: v.GetVersion(), Kind: v.GetKind(), URL: v.GetUrl(),
+		}})
+	}
 	next := &entry{
-		serviceID:  hb.ServiceId,
-		instanceID: hb.InstanceId,
-		tasks:      normalize(hb.AvailableTasks),
-		uiURL:      validUIURL(hb.UiUrl),
-		endpoint:   validEndpoint(hb.Endpoint),
-		lastSeen:   now,
-		timeout:    missedHeartbeats * interval,
-		available:  true,
+		serviceID:    hb.ServiceId,
+		instanceID:   hb.InstanceId,
+		tasks:        normalize(hb.AvailableTasks),
+		capabilities: capabilities,
+		uiURL:        validUIURL(hb.UiUrl),
+		endpoint:     validEndpoint(hb.Endpoint),
+		lastSeen:     now,
+		timeout:      missedHeartbeats * interval,
+		available:    true,
 	}
 
 	r.mu.Lock()
@@ -199,7 +213,7 @@ func (r *Registry) heartbeat(hb *discoveryv1.ServiceHeartbeat) {
 	switch {
 	case !known || !old.view(now).Available:
 		changes = append(changes, Change{Available, next.view(now)})
-	case !slices.Equal(old.tasks, next.tasks) || old.uiURL != next.uiURL || old.endpoint != next.endpoint || old.serviceID != next.serviceID:
+	case !slices.Equal(old.tasks, next.tasks) || !slices.Equal(old.capabilities, next.capabilities) || old.uiURL != next.uiURL || old.endpoint != next.endpoint || old.serviceID != next.serviceID:
 		changes = append(changes, Change{Updated, next.view(now)})
 	}
 	r.commit(changes)
@@ -260,7 +274,8 @@ func (r *Registry) deliver(c Change) {
 	r.onChange(c)
 }
 
-// Instances returns all known instances ordered by service and instance id.
+// Instances returns all known instances, including unavailable ones, ordered by
+// service and instance id.
 func (r *Registry) Instances() []Instance {
 	r.sweep()
 	r.mu.Lock()
@@ -276,11 +291,47 @@ func (r *Registry) Instances() []Instance {
 	return out
 }
 
+// Capabilities enumerates distinct descriptors advertised by available
+// instances, in instance order and then heartbeat order. Descriptors with
+// the same name but different views are distinct. It does not initiate discovery.
+func (r *Registry) Capabilities() []Capability {
+	out := []Capability{}
+	seen := make(map[Capability]struct{})
+	for _, instance := range r.Instances() {
+		if !instance.Available {
+			continue
+		}
+		for _, capability := range instance.Capabilities {
+			if _, ok := seen[capability]; !ok {
+				seen[capability] = struct{}{}
+				out = append(out, capability)
+			}
+		}
+	}
+	return out
+}
+
+// Catalogue returns available instances advertising capabilities, with their
+// complete descriptors and service metadata, ordered as in Instances.
+func (r *Registry) Catalogue() []Instance {
+	return slices.DeleteFunc(r.Instances(), func(i Instance) bool {
+		return !i.Available || len(i.Capabilities) == 0
+	})
+}
+
 // ByTask returns available instances currently offering task.
 func (r *Registry) ByTask(task string) []Instance {
 	all := r.Instances()
 	return slices.DeleteFunc(all, func(i Instance) bool {
 		return !i.Available || !slices.Contains(i.Tasks, task)
+	})
+}
+
+// ByCapability optionally filters available instances by capability name.
+func (r *Registry) ByCapability(name string) []Instance {
+	all := r.Instances()
+	return slices.DeleteFunc(all, func(i Instance) bool {
+		return !i.Available || !slices.ContainsFunc(i.Capabilities, func(c Capability) bool { return c.Name == name })
 	})
 }
 

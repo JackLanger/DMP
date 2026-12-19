@@ -53,14 +53,20 @@ func WithEndpoint(u string) RegistrarOption {
 	return func(r *Registrar) { r.endpoint = u }
 }
 
-// Registrar announces one running service instance and its current tasks.
+// WithCapabilities sets the complete initial set of service-owned descriptors.
+func WithCapabilities(capabilities ...Capability) RegistrarOption {
+	return func(r *Registrar) { r.capabilities = slices.Clone(capabilities) }
+}
+
+// Registrar announces one running service instance with complete snapshots.
 type Registrar struct {
-	pub        messaging.Publisher
-	serviceID  string
-	instanceID string
-	interval   time.Duration
-	uiURL      string
-	endpoint   string
+	pub          messaging.Publisher
+	serviceID    string
+	instanceID   string
+	interval     time.Duration
+	uiURL        string
+	endpoint     string
+	capabilities []Capability
 
 	mu     sync.Mutex
 	tasks  []string
@@ -102,11 +108,22 @@ func NewRegistrar(pub messaging.Publisher, serviceID string, tasks []string, opt
 
 func (r *Registrar) InstanceID() string { return r.instanceID }
 
-// SetTasks replaces the advertised capabilities at runtime and triggers an
+// SetTasks replaces the advertised legacy tasks at runtime and triggers an
 // immediate heartbeat so consumers see the change without waiting.
 func (r *Registrar) SetTasks(tasks ...string) {
 	r.mu.Lock()
 	r.tasks = normalize(tasks)
+	r.mu.Unlock()
+	select {
+	case r.notify <- struct{}{}:
+	default:
+	}
+}
+
+// SetCapabilities replaces the complete descriptor set and triggers a heartbeat.
+func (r *Registrar) SetCapabilities(capabilities ...Capability) {
+	r.mu.Lock()
+	r.capabilities = slices.Clone(capabilities)
 	r.mu.Unlock()
 	select {
 	case r.notify <- struct{}{}:
@@ -135,7 +152,14 @@ func (r *Registrar) Run(ctx context.Context) error {
 func (r *Registrar) heartbeat(ctx context.Context) error {
 	r.mu.Lock()
 	tasks := slices.Clone(r.tasks)
+	descriptors := slices.Clone(r.capabilities)
 	r.mu.Unlock()
+	capabilities := make([]*discoveryv1.Capability, 0, len(descriptors))
+	for _, c := range descriptors {
+		capabilities = append(capabilities, &discoveryv1.Capability{Name: c.Name, View: &discoveryv1.View{
+			Version: c.View.Version, Kind: c.View.Kind, Url: c.View.URL,
+		}})
+	}
 	return r.publish(ctx, TopicHeartbeat, &discoveryv1.ServiceHeartbeat{
 		ServiceId:       r.serviceID,
 		InstanceId:      r.instanceID,
@@ -144,6 +168,7 @@ func (r *Registrar) heartbeat(ctx context.Context) error {
 		IntervalSeconds: uint32(r.interval / time.Second),
 		UiUrl:           r.uiURL,
 		Endpoint:        r.endpoint,
+		Capabilities:    capabilities,
 	})
 }
 

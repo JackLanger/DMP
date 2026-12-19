@@ -53,3 +53,22 @@ func TestEmptyListIsJSONArrayAndOnlyGetAllowed(t *testing.T) {
 		t.Fatalf("code = %d", code)
 	}
 }
+
+func TestCapabilitiesFromAvailableInstances(t *testing.T) {
+	view := discovery.View{Version: 1, Kind: "link", URL: "https://example.test/ui"}
+	a := discovery.Capability{Name: "example.one", View: view}
+	b := discovery.Capability{Name: "example.two", View: view}
+	c := discovery.Capability{Name: "example.one", View: discovery.View{Version: 1, Kind: "link", URL: "https://other.test/ui"}}
+	rec := get(t, fake{
+		{ServiceID: "example", Available: true, Capabilities: []discovery.Capability{a, b}},
+		{ServiceID: "example", Available: true, Capabilities: []discovery.Capability{a, c}},
+		{ServiceID: "example", Available: false, Capabilities: []discovery.Capability{{Name: "unavailable"}}},
+	}, http.MethodGet)
+	var got []Service
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !reflect.DeepEqual(got[0].Capabilities, []discovery.Capability{a, b, c}) {
+		t.Fatalf("unexpected capabilities: %+v", got)
+	}
+}

@@ -13,14 +13,16 @@ option java_multiple_files = true;
 //   dmp.discovery.v1.unregistered -> ServiceUnregistered
 // Events are keyed by instance_id so one instance's events stay ordered.
 
-// ServiceHeartbeat is a snapshot of what one running instance offers right now.
+// ServiceHeartbeat is pushed periodically without a discovery request. It is
+// a snapshot of what one running instance offers right now; consumers maintain
+// their current catalogue from these events and instance lifecycle changes.
 message ServiceHeartbeat {
   // Logical service, e.g. "secret-service".
   string service_id = 1;
   // One running process of that service.
   string instance_id = 2;
   google.protobuf.Timestamp timestamp = 3;
-  // Stable, versionable capability identifiers, e.g. "auth.introspect".
+  // Legacy task identifiers, independent of the capabilities field.
   repeated string available_tasks = 4;
   // How often this instance intends to heartbeat; consumers derive timeouts.
   uint32 interval_seconds = 5;
@@ -31,6 +33,24 @@ message ServiceHeartbeat {
   // instance directly, e.g. "grpc://llm-1.internal:9090". Service-to-service
   // only: it must never be forwarded to browsers or Portal.
   string endpoint = 7;
+  // Complete capability descriptor set for this instance, replacing its
+  // previous set on every heartbeat, not a delta. Empty or absent means the
+  // instance offers no capability descriptors. Consumers can enumerate
+  // instances and capabilities without names; filtering by name is optional.
+  // Descriptors are metadata; discovery does not invoke them.
+  repeated Capability capabilities = 8;
+}
+
+message View {
+  // Version 1 defines kind "link" and an absolute HTTP(S) URL.
+  uint32 version = 1;
+  string kind = 2;
+  string url = 3;
+}
+
+message Capability {
+  string name = 1;
+  View view = 2;
 }
 
 // ServiceUnregistered is published on graceful shutdown to speed up removal.

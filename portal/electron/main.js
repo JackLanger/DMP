@@ -1,4 +1,4 @@
-import {app, BrowserWindow} from 'electron';
+import {app, BrowserWindow, shell} from 'electron';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -14,6 +14,18 @@ function createWindow() {
             contextIsolation: true,
             nodeIntegration: false
         }
+    });
+
+    window.webContents.setWindowOpenHandler(({url}) => {
+        try {
+            const target = new URL(url);
+            if ((target.protocol === 'https:' || target.protocol === 'http:') && !target.username && !target.password) {
+                void shell.openExternal(target.href).catch(console.error);
+            }
+        } catch {
+            // Ignore invalid destinations.
+        }
+        return {action: 'deny'};
     });
 
     if (process.env.VITE_DEV_SERVER_URL) {

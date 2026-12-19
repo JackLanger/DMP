@@ -15,10 +15,11 @@ type Lister interface {
 
 // Service is one logical service that currently has at least one available instance.
 type Service struct {
-	ServiceID string   `json:"serviceId"`
-	Tasks     []string `json:"tasks"`
-	UIURL     string   `json:"uiUrl,omitempty"`
-	Instances int      `json:"instances"`
+	ServiceID    string                 `json:"serviceId"`
+	Tasks        []string               `json:"tasks"`
+	UIURL        string                 `json:"uiUrl,omitempty"`
+	Capabilities []discovery.Capability `json:"capabilities,omitempty"`
+	Instances    int                    `json:"instances"`
 }
 
 // New serves GET /v1/services. It performs no authentication: run it only
@@ -50,6 +51,11 @@ func group(instances []discovery.Instance) []Service {
 			s.UIURL = i.UIURL
 		}
 		s.Tasks = append(s.Tasks, i.Tasks...)
+		for _, c := range i.Capabilities {
+			if !slices.Contains(s.Capabilities, c) {
+				s.Capabilities = append(s.Capabilities, c)
+			}
+		}
 	}
 	for i := range out {
 		slices.Sort(out[i].Tasks)

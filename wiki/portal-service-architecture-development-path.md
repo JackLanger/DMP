@@ -92,19 +92,22 @@ Portal exists.
 
 ## 3. Service discovery through heartbeat events
 
-Discovery is passive. Nobody periodically calls every service to ask
-whether it is alive. Cocaine carries discovery between services only;
-Portal gets the result through ServiceDirectory (see below).
+Discovery is push-based. Nobody periodically calls every service to ask
+whether it is alive or requests individual capabilities to discover them.
+Cocaine carries discovery between services only; Portal gets the result
+through ServiceDirectory (see below).
 
 Each service periodically publishes a `ServiceHeartbeat` event
-to Kafka. The event contains the service identity and the tasks
-currently offered by that instance.
+to Kafka. Every heartbeat contains the service identity and the complete
+capability descriptor set currently offered by that instance, not a delta.
 
-### Proposed event contract
+### Heartbeat contract
+
+Illustrative heartbeat payload in protobuf JSON (the transport topic identifies
+the event type):
 
 ``` json
 {
-  "eventType": "ServiceHeartbeat",
   "serviceId": "llm-service",
   "instanceId": "instance-7f31",
   "timestamp": "2026-11-04T19:00:00Z",
@@ -112,6 +115,17 @@ currently offered by that instance.
     "text.generate",
     "text.summarize",
     "embeddings.generate"
+  ],
+  "intervalSeconds": 5,
+  "capabilities": [
+    {
+      "name": "example.text",
+      "view": {
+        "version": 1,
+        "kind": "link",
+        "url": "https://llm.example/ui"
+      }
+    }
   ],
   "uiUrl": "https://llm.example/ui",
   "endpoint": "grpc://llm-7f31.internal:9090"
@@ -121,11 +135,8 @@ currently offered by that instance.
 `uiUrl` is optional: an absolute http(s) URL of the service's UI, if it
 exposes one. `endpoint` is optional: the absolute URL
 (`scheme://host[:port]`, no credentials) where other services call this
-instance directly. The authoritative schema is the protobuf contract in
-`cocaine/contracts/proto`.
-
-This is an initial contract, not a final schema. Add fields only when a
-concrete consumer requires them.
+instance directly. The authoritative schema is the
+[protobuf contract](../cocaine/contracts/proto/dmp/discovery/v1/discovery.proto).
 
 ### Identity
 
@@ -138,33 +149,38 @@ Keep logical service identity separate from process/instance identity:
 This supports multiple instances of the same service and lets consumers
 track them independently.
 
-### Available tasks
+### Capability catalogue
 
-`availableTasks` describes the capabilities currently offered by the
-instance.
+`capabilities` contains service-owned descriptors identified by stable,
+namespaced names. Each heartbeat replaces the instance's previous descriptor
+set; an empty or absent set clears it. `availableTasks` is a separate legacy
+list and is not converted into descriptors.
 
-Examples: - `document.upload` - `document.download` - `document.print` -
-`text.generate` - `text.summarize` - `embeddings.generate` -
-`document.index`
+Cocaine's `Registry.Watch` automatically maintains a local catalogue from
+heartbeats and lifecycle events. Consumers enumerate distinct descriptors
+advertised by available instances with `Registry.Capabilities()` without
+knowing names in advance, and inspect providers with `Registry.Instances()`.
+The latter also includes instances with no descriptors and unavailable
+instances. `Registry.ByCapability(name)` is an optional provider filter, not a
+discovery request. ServiceDirectory enumerates the instance projection and
+exposes aggregated descriptors to Portal, without exposing endpoints.
+See the [capability and view contract](../cocaine/README.md#capability-and-view-contract)
+for descriptor and compatibility details.
 
-Use stable, versionable capability identifiers. Avoid exposing internal
-implementation details to Portal.
-
-A heartbeat should communicate a current capability snapshot, not merely
-that the process is alive. If capabilities change while the service is
-running, the next heartbeat advertises the updated set.
+Each registry is an eventually consistent local projection: it starts empty
+and can lag or miss events. No consumer query triggers a refresh.
 
 ### Discovery lifecycle
 
 1.  A service starts.
 2.  It publishes a `ServiceHeartbeat`.
-3.  Interested services (and ServiceDirectory) consume the event and add
-    or update that instance in their local projections.
+3.  Cocaine registries used by interested services and ServiceDirectory
+    consume the event and add or update the instance in their local projections.
 4.  The service periodically publishes another heartbeat.
-5.  Consumers refresh the instance's last-seen time and capability
-    snapshot.
-6.  If heartbeats stop, each consumer marks the instance unavailable after a
-    configurable timeout.
+5.  Registries refresh the instance's last-seen time and replace its
+    capability snapshot.
+6.  If heartbeats stop, each registry marks the instance unavailable after
+    three advertised heartbeat intervals.
 7.  On graceful shutdown, the service may publish an explicit
     `ServiceUnregistered` event to accelerate removal.
 
@@ -181,7 +197,7 @@ These are starting values to validate under real deployment conditions:
   Setting                                 Initial value
   --------------------- -------------------------------
   Heartbeat interval                          5 seconds
-  Unavailable timeout                    15--20 seconds
+  Unavailable timeout                        15 seconds
   Graceful shutdown       Publish `ServiceUnregistered`
 
 Do not treat a missed heartbeat as proof that a service has permanently
@@ -374,11 +390,13 @@ without Portal mediation.
 ### Phase 3 --- Implement service heartbeat discovery
 
 -   [ ] Implement periodic heartbeat publication in a service.
--   [ ] Include service ID, instance ID, timestamp and available tasks.
+-   [ ] Include service ID, instance ID, timestamp, available tasks and the
+    complete capability descriptor set in every heartbeat.
 -   [ ] Implement graceful `ServiceUnregistered` publication.
 -   [ ] Implement the ServiceDirectory consumer and its
     `GET /v1/services` API for Portal.
--   [ ] Maintain a local service-instance projection.
+-   [ ] Maintain a local service-instance projection and enumerate its
+    capability catalogue without requiring capability names.
 -   [ ] Implement heartbeat expiration and recovery after a service
     returns.
 -   [ ] Test multiple instances of one logical service.
@@ -423,15 +441,13 @@ workflow.
 
 -   [ ] Consume the ServiceDirectory API.
 -   [ ] Expose currently available capabilities through the Portal API.
--   [ ] Map capability identifiers to UI functionality.
+-   [ ] Present supported capability views as links to service-owned UIs.
 -   [ ] Handle unavailable services and capabilities.
 -   [ ] Support multiple instances of a capability.
 -   [ ] Keep service-specific business logic outside Portal.
--   [ ] Define how Portal selects or addresses a service instance when a
-    user invokes a capability.
 
-**Deliverable:** Portal dynamically presents and invokes capabilities
-offered by the running service ecosystem.
+**Deliverable:** Portal dynamically presents links to service-owned capability
+views. Services handle their own capability invocation.
 
 ### Phase 7 --- Production hardening
 
@@ -460,8 +476,7 @@ concrete:
 2.  ~~Whether service endpoints are included in heartbeats or resolved
     through a separate service description~~ Decided: heartbeats carry an
     optional `endpoint`; `Registry.Resolve(task)` returns it.
-3.  Whether capability selection is performed by Portal, a dedicated
-    scheduler, or the invoking service.
+3.  How service-to-service consumers select among capability providers.
 4.  Whether asynchronous commands use dedicated command topics or a
     shared topic with explicit routing metadata.
 5.  Which event schema format and compatibility policy to adopt.
@@ -476,9 +491,12 @@ concrete:
 3.  Every service can independently publish and consume events.
 4.  One event can be consumed by multiple independent consumer groups.
 5.  Services own their capabilities, business logic and data.
-6.  Service discovery is based on heartbeat announcements, not polling.
-    Portal receives the result from ServiceDirectory, never from Cocaine.
-7.  Heartbeats advertise service identity and currently available tasks.
+6.  Capability discovery is driven by pushed heartbeats, not polling or
+    per-capability requests. Portal receives the result from ServiceDirectory,
+    never from Cocaine.
+7.  Every heartbeat advertises the instance's complete capability descriptor
+    set. Cocaine maintains the catalogue automatically; consumers enumerate it
+    without names and may optionally filter by name.
 8.  Use direct APIs for synchronous queries and operations requiring
     immediate responses.
 9.  Do not introduce central components without a concrete
