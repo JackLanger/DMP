@@ -55,15 +55,39 @@ The additive `dmp.discovery.v1` heartbeat field `capabilities` contains
 descriptors with a stable, namespaced `name` (for example,
 `example.greeting`) and a `view`. Names are case-sensitive discovery tags;
 they do not describe an invocation protocol. Services own their API,
-authorization, request handling and UI. `Registry.Catalogue()` enumerates all
-currently available instances advertising capabilities, with their complete
-descriptors and service metadata, without knowing any names in advance.
-`Registry.ByCapability(name)` is only an optional filter on that catalogue,
-not the discovery mechanism. Consumers choose and call candidate providers
-using the capability's own API and the advertised service-to-service endpoint.
-Neither Cocaine nor Portal invokes
-capabilities. Legacy `available_tasks`, `ui_url`, `ByTask`, and `Resolve`
-remain independent and unchanged.
+authorization, request handling and UI. `Registry.Capabilities()` enumerates
+the distinct descriptors advertised by available instances without knowing
+names in advance. `Registry.Instances()` enumerates known instances and their
+complete descriptors, including unavailable instances and instances with no
+descriptors. `Registry.ByCapability(name)` is only an optional filter for
+available providers, not the discovery mechanism. Consumers choose and call
+candidate providers using the capability's own API and the advertised
+service-to-service endpoint. Neither Cocaine nor Portal invokes capabilities.
+Legacy `available_tasks`, `ui_url`, `ByTask`, and `Resolve` remain independent
+and unchanged.
+
+For example, enumerate descriptors without knowing their names:
+
+```go
+import (
+    "fmt"
+
+    "cocaine/discovery"
+)
+
+func printCapabilities(registry *discovery.Registry) {
+    for _, capability := range registry.Capabilities() {
+        fmt.Printf("%s (%s)\n", capability.Name, capability.View.URL)
+    }
+}
+```
+
+`Capabilities()` deduplicates identical descriptors, retaining different views
+for the same name. Results follow instance order and then descriptor order in
+each heartbeat. Use `Instances()` and its `Available` field to associate
+descriptors with live providers. `Registry.Catalogue()` remains available for
+existing callers that need available providers grouped by instance.
+Descriptors with an empty name are ignored.
 
 View version 1 has `version: 1`, `kind: "link"` and an absolute HTTP(S) `url`
 without embedded credentials. Portal opens this URL in a separate tab; it does

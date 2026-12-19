@@ -22,7 +22,9 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// ServiceHeartbeat is a snapshot of what one running instance offers right now.
+// ServiceHeartbeat is pushed periodically without a discovery request. It is
+// a snapshot of what one running instance offers right now; consumers maintain
+// their current catalogue from these events and instance lifecycle changes.
 type ServiceHeartbeat struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Logical service, e.g. "secret-service".
@@ -30,7 +32,7 @@ type ServiceHeartbeat struct {
 	// One running process of that service.
 	InstanceId string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
 	Timestamp  *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
-	// Stable, versionable capability identifiers, e.g. "auth.introspect".
+	// Legacy task identifiers, independent of the capabilities field.
 	AvailableTasks []string `protobuf:"bytes,4,rep,name=available_tasks,json=availableTasks,proto3" json:"available_tasks,omitempty"`
 	// How often this instance intends to heartbeat; consumers derive timeouts.
 	IntervalSeconds uint32 `protobuf:"varint,5,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`
@@ -42,7 +44,9 @@ type ServiceHeartbeat struct {
 	// only: it must never be forwarded to browsers or Portal.
 	Endpoint string `protobuf:"bytes,7,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
 	// Complete capability descriptor set for this instance, replacing its
-	// previous set on every heartbeat. Empty means the instance offers none.
+	// previous set on every heartbeat, not a delta. Empty or absent means the
+	// instance offers no capability descriptors. Consumers can enumerate
+	// instances and capabilities without names; filtering by name is optional.
 	// Descriptors are metadata; discovery does not invoke them.
 	Capabilities  []*Capability `protobuf:"bytes,8,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	unknownFields protoimpl.UnknownFields

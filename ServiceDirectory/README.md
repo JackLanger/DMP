@@ -18,9 +18,13 @@ New services can also advertise `capabilities`, for example:
 ```
 
 The directory enumerates Cocaine's heartbeat-maintained instance projection
-without looking up names. It unions the exact descriptors from available instances, removing
-duplicates but retaining distinct views for the same name. It does not expose
-instance endpoints or interpret capability semantics. See the
+without looking up names. Each heartbeat replaces the complete descriptor set
+for its instance; the directory does not initiate capability discovery. It
+unions descriptors from available instances, removing duplicates but retaining
+distinct views for the same name. It does not expose instance endpoints or
+interpret capability semantics. Cocaine consumers can enumerate distinct
+descriptors with `Registry.Capabilities()` or inspect providers with
+`Registry.Instances()`. See the
 [capability contract](../cocaine/README.md#capability-and-view-contract).
 `uiUrl` is omitted when no available instance advertises a valid http(s) UI URL.
 Services appear and disappear as they start, stop or miss heartbeats; no

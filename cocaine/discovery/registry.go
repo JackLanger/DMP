@@ -291,9 +291,28 @@ func (r *Registry) Instances() []Instance {
 	return out
 }
 
-// Catalogue returns all available instances advertising capabilities, with
-// their complete descriptors and service metadata, ordered as in Instances.
-// It requires no capability name and does not initiate discovery.
+// Capabilities enumerates distinct descriptors advertised by available
+// instances, in instance order and then heartbeat order. Descriptors with
+// the same name but different views are distinct. It does not initiate discovery.
+func (r *Registry) Capabilities() []Capability {
+	out := []Capability{}
+	seen := make(map[Capability]struct{})
+	for _, instance := range r.Instances() {
+		if !instance.Available {
+			continue
+		}
+		for _, capability := range instance.Capabilities {
+			if _, ok := seen[capability]; !ok {
+				seen[capability] = struct{}{}
+				out = append(out, capability)
+			}
+		}
+	}
+	return out
+}
+
+// Catalogue returns available instances advertising capabilities, with their
+// complete descriptors and service metadata, ordered as in Instances.
 func (r *Registry) Catalogue() []Instance {
 	return slices.DeleteFunc(r.Instances(), func(i Instance) bool {
 		return !i.Available || len(i.Capabilities) == 0
@@ -308,11 +327,11 @@ func (r *Registry) ByTask(task string) []Instance {
 	})
 }
 
-// ByCapability optionally filters the catalogue by name without invoking providers.
+// ByCapability optionally filters available instances by capability name.
 func (r *Registry) ByCapability(name string) []Instance {
-	all := r.Catalogue()
+	all := r.Instances()
 	return slices.DeleteFunc(all, func(i Instance) bool {
-		return !slices.ContainsFunc(i.Capabilities, func(c Capability) bool { return c.Name == name })
+		return !i.Available || !slices.ContainsFunc(i.Capabilities, func(c Capability) bool { return c.Name == name })
 	})
 }
 

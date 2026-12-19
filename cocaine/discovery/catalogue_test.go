@@ -154,3 +154,48 @@ func TestCatalogueExpiresAndRecovers(t *testing.T) {
 		t.Fatal("recovered provider missing from catalogue")
 	}
 }
+
+func TestCapabilitiesEnumeratesDistinctAvailableDescriptors(t *testing.T) {
+	reg := NewRegistry(WithRetention(time.Hour))
+	now := time.Now()
+	reg.now = func() time.Time { return now }
+	a := &discoveryv1.Capability{Name: "example.a", View: &discoveryv1.View{Version: 1, Kind: "link", Url: "https://example.test/a"}}
+	alternative := &discoveryv1.Capability{Name: "example.a", View: &discoveryv1.View{Version: 1, Kind: "link", Url: "https://example.test/other"}}
+	b := &discoveryv1.Capability{Name: "example.b"}
+	first := &discoveryv1.ServiceHeartbeat{ServiceId: "example", InstanceId: "one", IntervalSeconds: 1, Capabilities: []*discoveryv1.Capability{a, b}}
+	second := &discoveryv1.ServiceHeartbeat{ServiceId: "example", InstanceId: "two", IntervalSeconds: 10, Capabilities: []*discoveryv1.Capability{a, alternative}}
+	reg.heartbeat(first)
+	reg.heartbeat(second)
+
+	want := []Capability{
+		{Name: "example.a", View: View{Version: 1, Kind: "link", URL: "https://example.test/a"}},
+		{Name: "example.b"},
+		{Name: "example.a", View: View{Version: 1, Kind: "link", URL: "https://example.test/other"}},
+	}
+	got := reg.Capabilities()
+	if !slices.Equal(got, want) {
+		t.Fatalf("capabilities = %+v, want %+v", got, want)
+	}
+	got[0].Name = "changed"
+	if !slices.Equal(reg.Capabilities(), want) {
+		t.Fatal("returned descriptors expose registry state")
+	}
+
+	now = now.Add(4 * time.Second)
+	if got = reg.Capabilities(); !slices.Equal(got, []Capability{want[0], want[2]}) {
+		t.Fatalf("capabilities after expiry = %+v", got)
+	}
+	second.Capabilities = nil
+	reg.heartbeat(second)
+	if got = reg.Capabilities(); len(got) != 0 {
+		t.Fatalf("capabilities after empty snapshot = %+v", got)
+	}
+	reg.heartbeat(first)
+	if got = reg.Capabilities(); !slices.Equal(got, want[:2]) {
+		t.Fatalf("capabilities after recovery = %+v", got)
+	}
+	reg.remove(first.InstanceId)
+	if got = reg.Capabilities(); len(got) != 0 {
+		t.Fatalf("capabilities after removal = %+v", got)
+	}
+}
