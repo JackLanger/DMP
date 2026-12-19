@@ -41,7 +41,9 @@ type ServiceHeartbeat struct {
 	// instance directly, e.g. "grpc://llm-1.internal:9090". Service-to-service
 	// only: it must never be forwarded to browsers or Portal.
 	Endpoint string `protobuf:"bytes,7,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
-	// Capability descriptors are metadata; discovery does not invoke them.
+	// Complete capability descriptor set for this instance, replacing its
+	// previous set on every heartbeat. Empty means the instance offers none.
+	// Descriptors are metadata; discovery does not invoke them.
 	Capabilities  []*Capability `protobuf:"bytes,8,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

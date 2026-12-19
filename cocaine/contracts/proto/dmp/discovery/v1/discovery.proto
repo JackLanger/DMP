@@ -31,7 +31,9 @@ message ServiceHeartbeat {
   // instance directly, e.g. "grpc://llm-1.internal:9090". Service-to-service
   // only: it must never be forwarded to browsers or Portal.
   string endpoint = 7;
-  // Capability descriptors are metadata; discovery does not invoke them.
+  // Complete capability descriptor set for this instance, replacing its
+  // previous set on every heartbeat. Empty means the instance offers none.
+  // Descriptors are metadata; discovery does not invoke them.
   repeated Capability capabilities = 8;
 }
 

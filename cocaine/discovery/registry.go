@@ -42,7 +42,7 @@ type ChangeKind int
 const (
 	// Available: first heartbeat, or recovery after being unavailable.
 	Available ChangeKind = iota + 1
-	// Updated: tasks or UI URL changed while available.
+	// Updated: advertised metadata changed while available.
 	Updated
 	// Unavailable: heartbeats stopped; the instance may still come back.
 	Unavailable
@@ -84,8 +84,8 @@ func WithOnChange(fn func(Change)) RegistryOption {
 	return func(r *Registry) { r.onChange = fn }
 }
 
-// Registry is a local projection of live instances built from heartbeats.
-// Every consumer owns its own; none is authoritative.
+// Registry automatically maintains a local catalogue from pushed heartbeats.
+// Each registry is an eventually consistent projection, not an authority.
 type Registry struct {
 	retention  time.Duration
 	sweepEvery time.Duration
@@ -274,7 +274,8 @@ func (r *Registry) deliver(c Change) {
 	r.onChange(c)
 }
 
-// Instances returns all known instances ordered by service and instance id.
+// Instances returns all known instances, including unavailable ones, ordered by
+// service and instance id.
 func (r *Registry) Instances() []Instance {
 	r.sweep()
 	r.mu.Lock()
@@ -290,6 +291,15 @@ func (r *Registry) Instances() []Instance {
 	return out
 }
 
+// Catalogue returns all available instances advertising capabilities, with
+// their complete descriptors and service metadata, ordered as in Instances.
+// It requires no capability name and does not initiate discovery.
+func (r *Registry) Catalogue() []Instance {
+	return slices.DeleteFunc(r.Instances(), func(i Instance) bool {
+		return !i.Available || len(i.Capabilities) == 0
+	})
+}
+
 // ByTask returns available instances currently offering task.
 func (r *Registry) ByTask(task string) []Instance {
 	all := r.Instances()
@@ -298,11 +308,11 @@ func (r *Registry) ByTask(task string) []Instance {
 	})
 }
 
-// ByCapability returns available candidate providers without invoking them.
+// ByCapability optionally filters the catalogue by name without invoking providers.
 func (r *Registry) ByCapability(name string) []Instance {
-	all := r.Instances()
+	all := r.Catalogue()
 	return slices.DeleteFunc(all, func(i Instance) bool {
-		return !i.Available || !slices.ContainsFunc(i.Capabilities, func(c Capability) bool { return c.Name == name })
+		return !slices.ContainsFunc(i.Capabilities, func(c Capability) bool { return c.Name == name })
 	})
 }
 

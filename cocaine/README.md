@@ -8,17 +8,27 @@ the ones above it in this list, and a service imports only what it uses:
 | `contracts/proto` | Language-neutral wire schemas (protobuf). Java and other services generate their own bindings from these. | nothing |
 | `messaging` | `Event`, `Publisher`, `Subscriber`, `Handler`, plus an in-process `Broker` for tests and single-process use. | nothing |
 | `kafka` | `Publisher`/`Subscriber` on Kafka. The only package that imports Kafka. | `messaging` |
-| `discovery` | `Registrar` (a service announces itself and its tasks) and `Registry` (a consumer-owned projection of live instances). | `messaging`, contracts |
+| `discovery` | `Registrar` pushes service snapshots; `Registry` automatically maintains a catalogue of live instances. | `messaging`, contracts |
 
 Cocaine is for service-to-service communication and acts as the plugin seam
 for hot loading and unloading services. Portal never connects to it: Portal
 gets the available services (with optional UI URLs) from
 [ServiceDirectory](../ServiceDirectory/README.md).
 
-The producer only calls `Publish`; each consumer passes its own `Handler` to
-`Subscribe`. Discovery has no registration handshake: a service starts
-heartbeating and consumers build their own view. `Registrar.SetTasks` changes
-the advertised capabilities at runtime.
+Discovery is push-based: services periodically publish heartbeats without a
+registration handshake or capability-specific request. Each heartbeat carries
+the instance's **complete** capability descriptor set, not a delta. An empty
+set replaces any previous descriptors with none. Cocaine's `Registry.Watch`
+subscribes to these events and automatically maintains its catalogue; consumers
+query it rather than initiating discovery. `Registrar.SetCapabilities`
+replaces the full set and triggers an immediate heartbeat. `SetTasks` changes
+the separate legacy task list.
+
+Each running registry is a local, eventually consistent projection, not a
+central authoritative server: it starts empty, learns from heartbeats received
+after subscription, and can temporarily lag during delivery failures. Missed
+heartbeats make an instance unavailable; a later heartbeat restores it, while
+unregistration removes it. No external query is needed to refresh the catalogue.
 
 A service is hot-loaded by starting its `Registrar` and unloaded by stopping
 it (or by missing heartbeats). Consumers can react through
@@ -45,10 +55,13 @@ The additive `dmp.discovery.v1` heartbeat field `capabilities` contains
 descriptors with a stable, namespaced `name` (for example,
 `example.greeting`) and a `view`. Names are case-sensitive discovery tags;
 they do not describe an invocation protocol. Services own their API,
-authorization, request handling and UI. Cocaine transports metadata and
-`Registry.ByCapability(name)` returns available candidate instances, including
-their descriptors and service-to-service endpoint; consumers choose and call
-providers using the capability's own API. Neither Cocaine nor Portal invokes
+authorization, request handling and UI. `Registry.Catalogue()` enumerates all
+currently available instances advertising capabilities, with their complete
+descriptors and service metadata, without knowing any names in advance.
+`Registry.ByCapability(name)` is only an optional filter on that catalogue,
+not the discovery mechanism. Consumers choose and call candidate providers
+using the capability's own API and the advertised service-to-service endpoint.
+Neither Cocaine nor Portal invokes
 capabilities. Legacy `available_tasks`, `ui_url`, `ByTask`, and `Resolve`
 remain independent and unchanged.
 
@@ -67,7 +80,8 @@ their meaning; consumers ignore unknown fields. Unknown view versions and kinds
 are retained as metadata but not rendered. Introduce a new view version for
 incompatible exposure semantics; existing version 1 meanings never change.
 Older consumers ignore `capabilities`, and newer consumers accept heartbeats
-without them. Capability API compatibility is owned by the service; use a new
+without them as an empty descriptor set (legacy tasks are not converted).
+Capability API compatibility is owned by the service; use a new
 stable capability name for an incompatible API.
 
 Declare descriptors without registering handlers in Cocaine:

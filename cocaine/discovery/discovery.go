@@ -1,6 +1,7 @@
 // Package discovery layers runtime service registration on top of messaging.
-// Services announce themselves with heartbeats; consumers build their own
-// projection. There is no registration handshake and no central registry.
+// Services push complete snapshots in heartbeats; Registry maintains a local
+// catalogue from those events. There is no registration handshake or central
+// authoritative registry.
 package discovery
 
 const (
