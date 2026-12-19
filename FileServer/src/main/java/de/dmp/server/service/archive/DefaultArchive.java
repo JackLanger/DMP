@@ -1,5 +1,6 @@
 package de.dmp.server.service.archive;
 
+import de.dmp.server.service.events.FileEvents;
 import de.dmp.server.service.archive.request.ChunkRequest;
 import de.dmp.server.service.archive.request.UploadRequest;
 import de.dmp.server.service.archive.response.ArchivedFile;
@@ -25,12 +26,14 @@ final class DefaultArchive implements Archive {
 	private final long bufferSize;
 	private final ArchiveStorage archive;
 	private final ResumableTransferService transfers;
+	private final FileEvents fileEvents;
 
-	DefaultArchive(ArchiveStorage archive, ResumableTransferService transfers, long bufferSize) {
+	DefaultArchive(ArchiveStorage archive, ResumableTransferService transfers, long bufferSize, FileEvents fileEvents) {
 		if (bufferSize < 0) throw new IllegalArgumentException("Archive buffer size cannot be negative");
 		this.archive = archive;
 		this.transfers = transfers;
 		this.bufferSize = bufferSize;
+		this.fileEvents = fileEvents;
 	}
 
 	@Override
@@ -99,6 +102,7 @@ final class DefaultArchive implements Archive {
 								return archive.store(upload.path(), upload.filename(), reference)
 										.flatMap(stored -> Mono.fromRunnable(() -> transfers.markCompleted(id, reference.id()))
 												.subscribeOn(Schedulers.boundedElastic())
+												.doOnSuccess(ignored -> fileEvents.uploaded(id))
 												.thenReturn(stored))
 										.doFinally(ignored -> transfers.endFinalization(id));
 							});

@@ -42,6 +42,7 @@ dependencies {
     implementation(libs.yaml)
     implementation(libs.ulid.creator)
     implementation(libs.gzip)
+    implementation(libs.kafka.clients)
 
     compileOnly(libs.lombok)
 
@@ -119,12 +120,15 @@ tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
     val settings = Properties().apply {
         if (envFile.isFile) envFile.inputStream().use { load(it) }
     }
-    if (System.getenv("FILESERVER_MULTIPART_MAX_DISK_USAGE_PER_PART") == null) {
-        settings.getProperty("FILESERVER_MULTIPART_MAX_DISK_USAGE_PER_PART")?.let { limit ->
-            require(limit.isNotBlank()) { "FILESERVER_MULTIPART_MAX_DISK_USAGE_PER_PART must not be empty" }
-            environment("FILESERVER_MULTIPART_MAX_DISK_USAGE_PER_PART", limit)
-        }
+    val limitName = "FILESERVER_MULTIPART_MAX_DISK_USAGE_PER_PART"
+    settings.getProperty(limitName)?.takeIf { System.getenv(limitName) == null }?.let { limit ->
+        require(limit.isNotBlank()) { "FILESERVER_MULTIPART_MAX_DISK_USAGE_PER_PART must not be empty" }
     }
+    // Forward only application settings; secrets in .env belong to the other services.
+    settings.stringPropertyNames()
+        .filter { (it.startsWith("FILESERVER_") || it.startsWith("ARCHIVE_") || it == "COCAINE_KAFKA_BROKERS") && it != "FILESERVER_HTTPS_HOST" }
+        .filter { System.getenv(it) == null && settings.getProperty(it).isNotBlank() }
+        .forEach { environment(it, settings.getProperty(it)) }
     systemProperty("spring.profiles.active", "dev")
     systemProperty("spring.docker.compose.enabled", "false")
 }

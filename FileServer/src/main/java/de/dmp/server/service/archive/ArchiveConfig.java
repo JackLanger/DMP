@@ -1,5 +1,6 @@
 package de.dmp.server.service.archive;
 
+import de.dmp.server.service.events.FileEvents;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -38,7 +39,8 @@ class ArchiveConfig {
 	Archive archive(
 			ArchiveStorage archiveStorage,
 			ResumableTransferService transfers,
+			FileEvents fileEvents,
 			@Value("${archive.buffer-size:10MB}") DataSize bufferSize) {
-		return new DefaultArchive(archiveStorage, transfers, bufferSize.toBytes());
+		return new DefaultArchive(archiveStorage, transfers, bufferSize.toBytes(), fileEvents);
 	}
 }

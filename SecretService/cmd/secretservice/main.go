@@ -79,6 +79,11 @@ func run() error {
 	}
 	errs := make(chan error, 1)
 	go func() { errs <- server.ListenAndServeTLS(cert, key) }()
+	stopDiscovery, err := startDiscovery(ctx)
+	if err != nil {
+		return err
+	}
+	defer stopDiscovery()
 	go func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()

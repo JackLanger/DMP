@@ -26,6 +26,7 @@ flowchart TB
         Search["SearchService"]
         AI["AI Services"]
         Other["Additional Services"]
+        Directory["ServiceDirectory<br/>Available services + UI URLs"]
     end
 
     subgraph Cocaine["Cocaine - Messaging & Discovery Backend"]
@@ -51,7 +52,8 @@ flowchart TB
 
     Broker <-->|"Registration / Heartbeats"| Discovery
 
-    Web -.->|"Discovery subscription"| Broker
+    Directory -->|"Consumes heartbeats"| Broker
+    Caddy -->|"GET /v1/services"| Directory
 
     style Security fill:#24543b,color:#ffffff
     style FS fill:#183c2b,color:#ffffff

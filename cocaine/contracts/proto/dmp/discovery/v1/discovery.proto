@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package dmp.discovery.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "cocaine/contracts/gen/discovery/v1;discoveryv1";
+option java_package = "de.dmp.contracts.discovery.v1";
+option java_multiple_files = true;
+
+// Topics carrying these messages as Event.Payload:
+//   dmp.discovery.v1.heartbeat    -> ServiceHeartbeat
+//   dmp.discovery.v1.unregistered -> ServiceUnregistered
+// Events are keyed by instance_id so one instance's events stay ordered.
+
+// ServiceHeartbeat is a snapshot of what one running instance offers right now.
+message ServiceHeartbeat {
+  // Logical service, e.g. "secret-service".
+  string service_id = 1;
+  // One running process of that service.
+  string instance_id = 2;
+  google.protobuf.Timestamp timestamp = 3;
+  // Stable, versionable capability identifiers, e.g. "auth.introspect".
+  repeated string available_tasks = 4;
+  // How often this instance intends to heartbeat; consumers derive timeouts.
+  uint32 interval_seconds = 5;
+  // Absolute http(s) URL of the service's UI, if it exposes one. Consumers
+  // must ignore anything else.
+  string ui_url = 6;
+  // Absolute URL (scheme://host[:port]) at which other services call this
+  // instance directly, e.g. "grpc://llm-1.internal:9090". Service-to-service
+  // only: it must never be forwarded to browsers or Portal.
+  string endpoint = 7;
+}
+
+// ServiceUnregistered is published on graceful shutdown to speed up removal.
+message ServiceUnregistered {
+  string service_id = 1;
+  string instance_id = 2;
+  google.protobuf.Timestamp timestamp = 3;
+}
