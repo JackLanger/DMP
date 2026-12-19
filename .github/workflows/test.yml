@@ -1,25 +1,29 @@
-name: Tests
+name: Tests and release
 
 on:
   pull_request:
-  push:
-    branches:
-      - main
-      - development
-      - staging
-      - release
+    types: [opened, synchronize, reopened, closed]
   merge_group:
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: pipeline-${{ github.event.action == 'closed' && 'release' || 'checks' }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  publish-workflows:
+    name: Publish workflow checks
+    if: github.event_name == 'merge_group' || github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/scripts/test-wait-for-pr-tests.sh
+
   secretservice:
     name: SecretService tests
+    if: github.event_name == 'merge_group' || github.event.action != 'closed'
     # runs-on: self-hosted
     runs-on: ubuntu-latest
     defaults:
@@ -44,6 +48,7 @@ jobs:
 
   cocaine:
     name: Cocaine tests
+    if: github.event_name == 'merge_group' || github.event.action != 'closed'
     # runs-on: self-hosted
     runs-on: ubuntu-latest
     
@@ -61,6 +66,7 @@ jobs:
 
   servicedirectory:
     name: ServiceDirectory tests
+    if: github.event_name == 'merge_group' || github.event.action != 'closed'
     # runs-on: self-hosted
     runs-on: ubuntu-latest
     defaults:
@@ -77,6 +83,7 @@ jobs:
 
   fileserver:
     name: FileServer tests
+    if: github.event_name == 'merge_group' || github.event.action != 'closed'
     #runs-on: ubuntu-latest
     #runs-on: self-hosted
     runs-on: ubuntu-latest
@@ -107,6 +114,7 @@ jobs:
 
   cocaine-integration:
     name: Cocaine network integration
+    if: github.event_name == 'merge_group' || github.event.action != 'closed'
     # runs-on: self-hosted
     runs-on: ubuntu-latest
     needs: fileserver
@@ -132,6 +140,7 @@ jobs:
 
   portal:
     name: Portal checks
+    if: github.event_name == 'merge_group' || github.event.action != 'closed'
     #runs-on: ubuntu-latest
     #runs-on: self-hosted
     runs-on: ubuntu-latest
@@ -156,3 +165,161 @@ jobs:
           name: portal-dist
           path: portal/dist
           if-no-files-found: error
+
+  qodana:
+    name: Qodana
+    if: github.event_name == 'merge_group' || github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Qodana Scan
+        uses: JetBrains/qodana-action@v2026.2.2
+        env:
+          QODANA_TOKEN: ${{ secrets.QODANA_TOKEN }}
+        with:
+          pr-mode: false
+          use-caches: true
+          post-pr-comment: ${{ github.event_name == 'pull_request' }}
+          use-annotations: true
+          upload-result: false
+          push-fixes: 'none'
+
+  release-checks:
+    name: Find successful PR checks
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.checks.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for the PR checks
+        id: checks
+        timeout-minutes: 65
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_CLOSED_AT: ${{ github.event.pull_request.closed_at }}
+        run: bash .github/scripts/wait-for-pr-tests.sh
+
+  publish-fileserver:
+    name: Publish FileServer
+    needs: release-checks
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-fileserver
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download FileServer build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ needs.release-checks.outputs.run_id }}
+        run: gh run download "$RUN_ID" --name fileserver-jar --dir FileServer/build/libs
+      - name: Set image and application version
+        id: metadata
+        run: |
+          echo "image=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')/fileserver" >> "$GITHUB_OUTPUT"
+          echo "version=$(cat FileServer/VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: FileServer/FileServer.Containerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            VERSION=${{ steps.metadata.outputs.version }}
+          tags: |
+            ${{ steps.metadata.outputs.image }}:latest
+            ${{ steps.metadata.outputs.image }}:${{ github.sha }}
+
+  publish-portal:
+    name: Publish Portal
+    needs: release-checks
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-portal
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Portal build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ needs.release-checks.outputs.run_id }}
+        run: gh run download "$RUN_ID" --name portal-dist --dir portal/dist
+      - name: Set image name
+        id: metadata
+        run: echo "image=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')/portal" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: portal
+          file: portal/Containerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.metadata.outputs.image }}:latest
+            ${{ steps.metadata.outputs.image }}:${{ github.sha }}
+
+  publish-secretservice:
+    name: Publish SecretService
+    needs: release-checks
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-secretservice
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set image name
+        id: metadata
+        run: echo "image=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')/secretservice" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: SecretService/Containerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.metadata.outputs.image }}:latest
+            ${{ steps.metadata.outputs.image }}:${{ github.sha }}
